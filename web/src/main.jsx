@@ -9,7 +9,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
     <HeroUIProvider>
       {/* 全局通知：替换原生 window.alert */}
       <ToastProvider placement="top-right" toastProps={{ timeout: 4000 }} />
-      <main className="max-w-3xl mx-auto p-4 sm:p-6">
+      <main className="mx-auto w-full max-w-[1560px] px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <App />
       </main>
     </HeroUIProvider>

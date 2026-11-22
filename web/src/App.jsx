@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Card, CardBody, Divider } from "@heroui/react";
+import { Card, CardBody } from "@heroui/react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import { api } from "./api.js";
 import { listContainer, cardItem, useMotionSafe } from "./lib/motion.js";
@@ -169,46 +169,50 @@ export default function App() {
         </Card>
       </motion.div>
 
-      <motion.div variants={cardItem}>
-        <DownloadForm formats={formats} presets={presets} onSubmit={afterSubmit} />
-      </motion.div>
+      {/* 宽屏双栏：下载/任务/文件占主栏，Cookie 与代理放进右侧工具栏；
+          窄屏仍按原顺序堆叠，避免小屏被挤成两列。 */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_460px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <motion.div variants={cardItem}>
+            <DownloadForm formats={formats} presets={presets} onSubmit={afterSubmit} />
+          </motion.div>
 
-      <motion.div variants={cardItem} className="mt-4">
-        <CookiePanel cookie={cookie} onChanged={refreshCookie} />
-      </motion.div>
+          <motion.div variants={cardItem}>
+            <TaskList
+              tasks={tasks}
+              onChanged={refreshTasks}
+              total={taskTotal}
+              ended={taskEnded}
+              deleteFileOnTrashcan={!!about?.delete_file_on_trashcan}
+            />
+          </motion.div>
 
-      <motion.div variants={cardItem} className="mt-4">
-        <ProxyPanel
-          active={proxy.active}
-          current={proxy.url}
-          hasCredentials={proxy.hasCredentials}
-          onChanged={(active, url, hasCredentials) =>
-            setProxy({
-              active,
-              url: url || "",
-              hasCredentials: !!hasCredentials,
-            })
-          }
-        />
-      </motion.div>
+          <motion.div variants={cardItem}>
+            <FileList files={files} onChanged={refreshFiles} />
+          </motion.div>
+        </div>
 
-      <motion.div variants={cardItem} className="mt-4">
-        <TaskList
-          tasks={tasks}
-          onChanged={refreshTasks}
-          total={taskTotal}
-          ended={taskEnded}
-          deleteFileOnTrashcan={!!about?.delete_file_on_trashcan}
-        />
-      </motion.div>
+        <aside className="flex min-w-0 flex-col gap-4">
+          <motion.div variants={cardItem}>
+            <CookiePanel cookie={cookie} onChanged={refreshCookie} />
+          </motion.div>
 
-      <motion.div variants={cardItem} className="mt-4">
-        <Divider className="my-2 bg-[#26304a]" />
-      </motion.div>
-
-      <motion.div variants={cardItem} className="mt-4">
-        <FileList files={files} onChanged={refreshFiles} />
-      </motion.div>
+          <motion.div variants={cardItem}>
+            <ProxyPanel
+              active={proxy.active}
+              current={proxy.url}
+              hasCredentials={proxy.hasCredentials}
+              onChanged={(active, url, hasCredentials) =>
+                setProxy({
+                  active,
+                  url: url || "",
+                  hasCredentials: !!hasCredentials,
+                })
+              }
+            />
+          </motion.div>
+        </aside>
+      </div>
     </motion.div>
   );
 }
