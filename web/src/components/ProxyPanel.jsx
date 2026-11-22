@@ -19,6 +19,7 @@ import {
   ArrowsClockwise,
   CheckCircle,
   Globe,
+  Info,
   Trash,
   WarningCircle,
 } from "@phosphor-icons/react";
@@ -146,7 +147,7 @@ export default function ProxyPanel({
         </Chip>
       </CardHeader>
       <CardBody className="px-5 pb-5 flex flex-col gap-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-3">
           <Input
             label="代理地址"
             placeholder={
@@ -158,57 +159,69 @@ export default function ProxyPanel({
             onValueChange={setInput}
             variant="bordered"
             isDisabled={disabled}
-            className="flex-1 font-mono-ui"
-            description="支持 http / https / socks5 / socks5h，省略协议按 http 处理；socks5 会自动按 socks5h（由代理端解析域名）使用"
+            className="w-full font-mono-ui"
           />
-          <Button
-            disableRipple
-            variant="bordered"
-            color="primary"
-            onPress={handleSave}
-            isDisabled={disabled}
-            className="active:scale-[.97] transition-ui"
-            startContent={
-              busy ? (
-                <Spinner size="sm" color="current" />
-              ) : (
-                <Globe size={16} weight="bold" aria-hidden="true" />
-              )
-            }
-          >
-            {busy ? "保存中" : "保存"}
-          </Button>
-          <Button
-            disableRipple
-            variant="flat"
-            color="default"
-            onPress={handleTest}
-            isDisabled={disabled}
-            className="transition-ui"
-            startContent={
-              testing ? (
-                <Spinner size="sm" color="current" />
-              ) : (
-                <ArrowsClockwise size={16} weight="bold" aria-hidden="true" />
-              )
-            }
-          >
-            {testing ? "测试中" : "测试连通"}
-          </Button>
-          {active && (
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               disableRipple
-              variant="light"
-              color="danger"
-              onPress={onOpen}
+              variant="bordered"
+              color="primary"
+              onPress={handleSave}
+              isDisabled={disabled}
+              className="active:scale-[.97] transition-ui"
+              startContent={
+                busy ? (
+                  <Spinner size="sm" color="current" />
+                ) : (
+                  <Globe size={16} weight="bold" aria-hidden="true" />
+                )
+              }
+            >
+              {busy ? "保存中" : "保存"}
+            </Button>
+            <Button
+              disableRipple
+              variant="flat"
+              color="default"
+              onPress={handleTest}
               isDisabled={disabled}
               className="transition-ui"
-              startContent={<Trash size={15} aria-hidden="true" />}
+              startContent={
+                testing ? (
+                  <Spinner size="sm" color="current" />
+                ) : (
+                  <ArrowsClockwise size={16} weight="bold" aria-hidden="true" />
+                )
+              }
             >
-              清除
+              {testing ? "测试中" : "测试连通"}
             </Button>
-          )}
+            {active && (
+              <Button
+                disableRipple
+                variant="light"
+                color="danger"
+                onPress={onOpen}
+                isDisabled={disabled}
+                className="transition-ui"
+                startContent={<Trash size={15} aria-hidden="true" />}
+              >
+                清除
+              </Button>
+            )}
+          </div>
         </div>
+
+        {/* 协议说明放在操作行下方，避免挤在输入框与按钮之间形成窄长条 */}
+        <p className="flex items-start gap-1.5 text-xs leading-relaxed text-slate-500">
+          <Info
+            size={14}
+            weight="bold"
+            className="shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
+          <span>支持 http / https / socks5 / socks5h；省略协议按 http 处理，socks5 会自动按 socks5h（由代理端解析域名）使用。</span>
+        </p>
 
         {active && current && (
           <p className="text-xs text-slate-500 break-all">
