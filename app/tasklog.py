@@ -13,7 +13,7 @@ import re
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Deque, List, Optional
+from typing import Deque, List, Optional, Tuple
 
 # 匹配 URL 中的 userinfo（user:password@）。
 # 用 `*` 而不是 `+`：贪婪匹配到最后一个 @，这样密码里直接写了 @ 时也能整体抹掉。
@@ -30,6 +30,42 @@ def redact(text: str) -> str:
     避免某个分支忘了脱敏，把代理密码带到前端或任务记录里。
     """
     return _USERINFO_RE.sub(r"\1***@", text)
+
+
+def read_log_tail(path: Path, max_lines: int = 200,
+                  max_bytes: int = 256 * 1024) -> Tuple[str, bool]:
+    """读取日志文件末尾，返回 (文本, 是否截断)。
+
+    只读最后 max_bytes，避免一个几十 MB 的失败日志把 API 请求内存打满；
+    再从文本尾部取 max_lines 行。首行可能从半行开始，按不可靠行丢弃。
+    """
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        # 任务目录已被并发删除（取消/清理）时接口仍应正常返回空日志。
+        return "", False
+    if size <= 0:
+        return "", False
+
+    start = max(0, size - max_bytes)
+    try:
+        with path.open("rb") as fh:
+            fh.seek(start)
+            raw = fh.read()
+    except OSError:
+        return "", False
+
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    truncated = start > 0
+    if start > 0 and lines:
+        # 从文件中间开始读到的是半行，丢掉比展示半行更可靠。
+        lines = lines[1:]
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+        truncated = True
+    return "\n".join(lines), truncated
 
 
 class TaskLogger:

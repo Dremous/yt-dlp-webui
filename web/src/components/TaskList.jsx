@@ -17,6 +17,7 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowClockwise,
+  Bug,
   CheckCircle,
   Clock,
   DownloadSimple,
@@ -29,6 +30,7 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../api.js";
 import EmptyState from "./EmptyState.jsx";
+import TaskDiagnosticsModal from "./TaskDiagnosticsModal.jsx";
 import { getTaskDisplay } from "../lib/taskDisplay.js";
 import { taskItem, useMotionSafe } from "../lib/motion.js";
 
@@ -209,6 +211,7 @@ function progressColor(status) {
 }
 
 function TaskItem({ task, onChanged, onDelete }) {
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const meta = STATE_META[task.status] || {
     label: task.status,
     color: "default",
@@ -366,6 +369,19 @@ function TaskItem({ task, onChanged, onDelete }) {
             {task.status === "queued" ? "取消排队" : "取消"}
           </Button>
         )}
+        {task.status === "failed" && (
+          <Button
+            size="sm"
+            disableRipple
+            color="default"
+            variant="flat"
+            onPress={() => setDiagnosticsOpen(true)}
+            className="transition-ui"
+            startContent={<Bug size={14} weight="bold" aria-hidden="true" />}
+          >
+            查看日志
+          </Button>
+        )}
         {canRetry && (
           <Button
             size="sm"
@@ -412,6 +428,11 @@ function TaskItem({ task, onChanged, onDelete }) {
       {task.error && (
         <p className="text-xs text-red-400 break-all">{task.error}</p>
       )}
+      <TaskDiagnosticsModal
+        task={task}
+        isOpen={diagnosticsOpen}
+        onOpenChange={setDiagnosticsOpen}
+      />
     </motion.div>
   );
 }

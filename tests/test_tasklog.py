@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.tasklog import TaskLogger, redact
+from app.tasklog import TaskLogger, read_log_tail, redact
 
 
 class RedactionTest(unittest.TestCase):
@@ -82,6 +82,34 @@ class RedactionTest(unittest.TestCase):
         logger.debug("prefix://user:pw@host:1234")
 
         self.assertEqual(logger.redacted_lines()[0], "prefix://***@host:1234")
+
+
+class ReadLogTailTest(unittest.TestCase):
+    def test_returns_last_n_lines_and_marks_truncated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "yt-dlp.log"
+            path.write_text("1\n2\n3\n4\n5\n", encoding="utf-8")
+
+            text, truncated = read_log_tail(path, max_lines=3)
+
+        self.assertEqual(text, "3\n4\n5")
+        self.assertTrue(truncated)
+
+    def test_skips_partial_first_line_when_reading_from_middle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "yt-dlp.log"
+            path.write_text("aaa\nbbb\nccc\n", encoding="utf-8")
+
+            text, truncated = read_log_tail(path, max_lines=10, max_bytes=8)
+
+        # 从字节中间开始会读到半行；宁可丢掉，也不能展示半行。
+        self.assertEqual(text, "ccc")
+        self.assertTrue(truncated)
+
+    def test_missing_file_returns_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "missing.log"
+            self.assertEqual(read_log_tail(path), ("", False))
 
 
 class BufferTest(unittest.TestCase):

@@ -7,11 +7,13 @@
 | GET | `/` | Web 界面 |
 | GET | `/api/formats` | 可用输出格式 |
 | POST | `/api/download` | 提交下载任务，body: `{"url": "...", "format": "best"}`（`format` 缺省即 `best`）；取值见 `/api/formats` |
-| GET | `/api/tasks?limit=N` | 任务列表（含进度、后期处理阶段 `stage` 与全量已结束计数 `ended`；limit 默认 30，上限 50） |
+| GET | `/api/tasks?limit=N` | 任务列表（含进度、后期处理阶段 `stage`、排队位置 `queue_position` 与全量已结束计数 `ended`；limit 默认 30，上限 50） |
+| GET | `/api/events?limit=N` | SSE 任务事件流：事件名 `tasks`，payload 与 `/api/tasks` 相同；任务帧最多每 0.5 秒一条，无变化时每 15 秒发送 `: keep-alive` 注释 |
 | POST | `/api/tasks/{task_id}/cancel` | 取消排队/下载中的任务（失败/已取消任务不可取消） |
 | DELETE | `/api/tasks/{task_id}` | 删除一个已结束的任务记录（失败/取消的任务连带清理任务目录，已完成的保留文件） |
 | POST | `/api/tasks/cleanup` | 清理全部已结束的任务记录，返回实际删除数量 |
-| GET | `/api/files` | 已下载文件列表 |
+| GET | `/api/tasks/{task_id}/diagnostics?tail=N` | 失败任务诊断：返回日志末尾 `log`、`log_available`、`log_truncated` 与可复制的 `reproduce_command`；`tail` 默认 200，上限 1000 |
+| GET | `/api/files` | 已下载文件列表；每项含完整相对路径 `name` 与去掉任务 UUID 前缀的展示名 `display_name` |
 | GET | `/files/{filename:path}` | 下载指定文件（相对路径，含任务子目录） |
 | DELETE | `/api/files/{filename:path}` | 删除指定文件 |
 | POST | `/api/cookies` | 上传 Cookie 文件（multipart，字段 `file`；上限 5MB，超出返回 413） |

@@ -22,6 +22,8 @@ services:
       - PROXY_FILE=/config/proxy.txt
       # bgutil PO Token sidecar 地址；与下面的服务名/端口保持一致。
       - POT_PROVIDER_URL=http://bgutil-provider:4416
+      # 同时下载的任务数（1-10，默认 3）；超出任务按创建顺序排队。
+      - MAX_CONCURRENT_DOWNLOADS=${MAX_CONCURRENT_DOWNLOADS:-3}
       # 运行日志落盘（轮转与级别可用 LOG_MAX_MB / LOG_BACKUPS / LOG_LEVEL 调整）
       - LOG_FILE=/config/webui.log
       # 容器内监听端口；与上面的 ports 映射使用同一个变量

@@ -40,6 +40,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.accesslog import QuietPollingFilter
+from app.downloader import DownloadTask
 
 LIMIT = main.MAX_COOKIE_BYTES
 
@@ -222,6 +223,42 @@ class MainRoutesTest(unittest.TestCase):
         self.assertIsInstance(data["tasks"], list)
         self.assertGreaterEqual(data["total"], data["ended"])
 
+    def test_sse_event_frame_keeps_chinese_and_json_shape(self):
+        frame = main._sse_event("tasks", {"title": "中文标题", "total": 1})
+
+        self.assertTrue(frame.startswith("event: tasks\ndata: "))
+        self.assertTrue(frame.endswith("\n\n"))
+        payload = json.loads(frame.split("data: ", 1)[1].strip())
+        self.assertEqual(payload["title"], "中文标题")
+        self.assertEqual(payload["total"], 1)
+
+    def test_diagnostics_route_returns_log_and_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._set_download_dir(Path(tmp))
+            old_mgr_dir = main.manager.download_dir
+            main.manager.download_dir = Path(tmp)
+            self.addCleanup(setattr, main.manager, "download_dir", old_mgr_dir)
+            task = DownloadTask("abcdef12", "https://example.com/v", "best")
+            task.status = "failed"
+            with main.manager._lock:
+                main.manager.tasks["abcdef12"] = task
+            self.addCleanup(main.manager.tasks.pop, "abcdef12", None)
+            task_dir = Path(tmp) / "abcdef12"
+            task_dir.mkdir()
+            (task_dir / "yt-dlp.log").write_text("ERROR: 403\n", encoding="utf-8")
+
+            response = self.client.get("/api/tasks/abcdef12/diagnostics?tail=5")
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["log_available"])
+        self.assertIn("403", data["log"])
+        self.assertIn("yt-dlp -v", data["reproduce_command"])
+
+    def test_diagnostics_route_unknown_task_returns_404(self):
+        response = self.client.get("/api/tasks/not-found/diagnostics")
+        self.assertEqual(response.status_code, 404)
+
     def test_download_route_rejects_invalid_input(self):
         cases = [
             {"url": ""},
@@ -381,6 +418,23 @@ class MainRoutesTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([item["name"] for item in response.json()], ["keep.mp4"])
+
+    def test_files_route_hides_task_uuid_in_display_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "abcdef12").mkdir()
+            (root / "abcdef12" / "video.mp4").write_bytes(b"v")
+            (root / "plain").mkdir()
+            (root / "plain" / "other.mp4").write_bytes(b"o")
+
+            self._set_download_dir(root)
+            response = self.client.get("/api/files")
+
+        self.assertEqual(response.status_code, 200)
+        items = response.json()
+        by_name = {item["name"]: item for item in items}
+        self.assertEqual(by_name["abcdef12/video.mp4"]["display_name"], "video.mp4")
+        self.assertEqual(by_name["plain/other.mp4"]["display_name"], "plain/other.mp4")
 
     def test_delete_missing_file_returns_404(self):
         with tempfile.TemporaryDirectory() as tmp:

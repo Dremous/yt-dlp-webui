@@ -10,6 +10,7 @@
 import logging
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -24,7 +25,7 @@ import yt_dlp
 
 from .cookie_meta import parse_cookie_metadata
 from .store import TaskStore
-from .tasklog import TaskLogger, redact
+from .tasklog import TaskLogger, read_log_tail, redact
 
 log = logging.getLogger(__name__)
 
@@ -129,8 +130,33 @@ FORMATS: Dict[str, dict] = {
 }
 
 # 资源上限（防止无限增长 / 无节制并发）
-MAX_CONCURRENT = 5     # 最大并发下载数
-MAX_TASKS = 50         # 内存中保留的最大任务记录数（正常手工下载几乎不会触顶，仅防脚本刷任务）
+MAX_CONCURRENT_DEFAULT = 3  # 默认最大并发下载数；YouTube 对同 IP 的并发很敏感
+MAX_CONCURRENT_LIMIT = 10   # 防止误配成几十个任务同时抢代理/带宽
+MAX_TASKS = 50              # 内存中保留的最大任务记录数（正常手工下载几乎不会触顶，仅防脚本刷任务）
+
+
+def _resolve_max_concurrent(value: Optional[int] = None) -> int:
+    """读取最大并发数：显式参数优先，其次环境变量，最后回退默认值。
+
+    非法值不抛异常：这是容器启动路径，配置写错不能让 WebUI 起不来；
+    统一钳制到 1..MAX_CONCURRENT_LIMIT，并在日志里留下线索。
+    """
+    raw = value if value is not None else os.environ.get(
+        "MAX_CONCURRENT_DOWNLOADS", MAX_CONCURRENT_DEFAULT
+    )
+    try:
+        parsed = int(raw)
+    except (TypeError, ValueError):
+        log.warning("MAX_CONCURRENT_DOWNLOADS=%r 不是整数，使用默认 %d",
+                    raw, MAX_CONCURRENT_DEFAULT)
+        parsed = MAX_CONCURRENT_DEFAULT
+    if parsed < 1 or parsed > MAX_CONCURRENT_LIMIT:
+        log.warning(
+            "MAX_CONCURRENT_DOWNLOADS=%r 超出范围 1..%d，已自动钳制",
+            raw, MAX_CONCURRENT_LIMIT,
+        )
+        parsed = max(1, min(parsed, MAX_CONCURRENT_LIMIT))
+    return parsed
 
 
 def _parse_size(raw: str) -> int:
@@ -291,6 +317,9 @@ class DownloadTask:
             "error": self.error,
             "created": self.created,
             "current_stream": self.current_stream,
+            # 排队位置由 DownloadManager.snapshot 按当前队列实时计算；
+            # 单独放在任务对象上只会过期，这里保留字段是为了 API 形状稳定。
+            "queue_position": None,
             "streams": [
                 dict(self.streams[kind])
                 for kind in ("video", "audio", "combined")
@@ -313,7 +342,8 @@ class DownloadManager:
 
     def __init__(self, download_dir: Path, cookie_file: Optional[str] = None,
                  proxy_file: Optional[str] = None, store: Optional[TaskStore] = None,
-                 pot_provider_url: Optional[str] = None):
+                 pot_provider_url: Optional[str] = None,
+                 max_concurrent: Optional[int] = None):
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
         self.cookie_file = Path(cookie_file) if cookie_file else None
@@ -322,7 +352,11 @@ class DownloadManager:
         self.pot_provider_url = (pot_provider_url or "").strip().rstrip("/") or None
         self.tasks: Dict[str, DownloadTask] = {}
         self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self.max_concurrent = _resolve_max_concurrent(max_concurrent)
+        self._slots = threading.BoundedSemaphore(self.max_concurrent)
+        # SSE 事件唤醒：任务状态一变就递增 seq，事件循环不必忙轮询。
+        self._events = threading.Condition()
+        self._event_seq = 0
         self._proxy: Optional[str] = None  # 当前生效的代理地址（None = 直连）
         self._store = store
         # 正在删除的任务：remove_task 删库成功到删内存之间，persist 不能再 INSERT
@@ -330,6 +364,31 @@ class DownloadManager:
         self._load_proxy()
         if self._store is not None:
             self._restore_tasks()
+
+    # ------------------------------------------------------------------
+    # 实时事件（SSE）
+    # ------------------------------------------------------------------
+    def _notify(self) -> None:
+        """唤醒所有等待中的事件流；只递增版本号，不携带任务数据。"""
+        with self._events:
+            self._event_seq += 1
+            self._events.notify_all()
+
+    @property
+    def event_seq(self) -> int:
+        with self._events:
+            return self._event_seq
+
+    def wait_for_event(self, last_seq: int, timeout: float = 1.0) -> int:
+        """等版本号变化或超时，返回当前版本号。
+
+        SSE 生成器先取 seq 再生成快照；如果快照生成期间状态又变了，wait 会
+        立刻返回，不会漏掉这次变化。
+        """
+        with self._events:
+            if self._event_seq == last_seq:
+                self._events.wait(timeout)
+            return self._event_seq
 
     # ------------------------------------------------------------------
     # Cookie 支持
@@ -484,12 +543,26 @@ class DownloadManager:
             self.tasks[task.id] = task
         self.persist(task)
         threading.Thread(target=self._run, args=(task,), daemon=True).start()
+        self._notify()
         return task
 
     def snapshot(self, limit: Optional[int] = None) -> List[dict]:
-        """返回所有任务的可序列化快照（按创建时间倒序）。limit 可限制返回条数。"""
+        """返回所有任务的可序列化快照（按创建时间倒序）。limit 可限制返回条数。
+
+        `queue_position` 不是任务对象上的静态字段：排队位会随着前面的任务开始/
+        取消而变化，必须在一次快照里按当前队列统一算，否则前端看到的是过期位置。
+        """
         with self._lock:
-            items = [t.to_dict() for t in self.tasks.values()]
+            queued = sorted(
+                (t for t in self.tasks.values() if t.status == "queued"),
+                key=lambda t: (t.created, t.id),
+            )
+            positions = {task.id: index + 1 for index, task in enumerate(queued)}
+            items = []
+            for task in self.tasks.values():
+                data = task.to_dict()
+                data["queue_position"] = positions.get(task.id)
+                items.append(data)
         items.sort(key=lambda d: d["created"], reverse=True)
         if limit is not None:
             items = items[:limit]
@@ -498,6 +571,77 @@ class DownloadManager:
     def get(self, task_id: str) -> Optional[DownloadTask]:
         with self._lock:
             return self.tasks.get(task_id)
+
+    def read_task_log(self, task_id: str, max_lines: int = 200) -> tuple:
+        """读取任务目录里的 yt-dlp.log 末尾，返回 (文本, 是否截断)。
+
+        只允许通过任务 ID 取日志，不接受任意路径，避免把接口变成文件读取器。
+        """
+        with self._lock:
+            task = self.tasks.get(task_id)
+        if task is None:
+            raise KeyError(task_id)
+        path = self.download_dir / task_id / LOG_NAME
+        if not path.is_file():
+            return "", False
+        return read_log_tail(path, max_lines=max_lines)
+
+    def reproduce_command(self, task: DownloadTask) -> str:
+        """生成一条能在容器里复现该任务的 yt-dlp 命令。
+
+        只拼装固定参数，不对 URL/表单做 shell 执行；shlex.quote 保证复制到
+        shell 时不会被 URL 里的空格、& 或引号改变语义。代理用读取文件的
+        形式，避免把代理密码直接写进前端/日志。
+        """
+        opts = FORMATS.get(task.format, {}).get("options", {})
+        args = ["yt-dlp", "-v", "--no-playlist"]
+        fmt = opts.get("format")
+        if fmt:
+            args.extend(["-f", shlex.quote(str(fmt))])
+        merge = opts.get("merge_output_format")
+        if merge:
+            args.extend(["--merge-output-format", shlex.quote(str(merge))])
+
+        for pp in opts.get("postprocessors") or []:
+            if not isinstance(pp, dict) or pp.get("key") != "FFmpegExtractAudio":
+                continue
+            args.extend(["--extract-audio"])
+            codec = pp.get("preferredcodec")
+            if codec:
+                args.extend(["--audio-format", shlex.quote(str(codec))])
+            quality = pp.get("preferredquality")
+            if quality:
+                # yt-dlp 的 --audio-quality 接受 0-10 或带 K 的码率。
+                args.extend(["--audio-quality", shlex.quote(f"{quality}K")])
+
+        if self.cookie_ready():
+            args.extend(["--cookies", shlex.quote(str(self.cookie_file))])
+        if self.proxy_file is not None and self.proxy_file.is_file():
+            # 双引号包裹命令替换：运行时读文件，不在界面里展开代理密码。
+            args.extend(["--proxy", f'"$(cat {shlex.quote(str(self.proxy_file))})"'])
+        if self.pot_provider_url:
+            args.extend([
+                "--extractor-args",
+                shlex.quote(f"youtubepot-bgutilhttp:base_url={self.pot_provider_url}"),
+            ])
+
+        args.append(shlex.quote(task.url))
+        return " ".join(args)
+
+    def diagnostics(self, task_id: str, max_lines: int = 200) -> dict:
+        """失败任务诊断数据：日志末尾 + 可复制的复现命令。"""
+        with self._lock:
+            task = self.tasks.get(task_id)
+        if task is None:
+            raise KeyError(task_id)
+        log_text, truncated = self.read_task_log(task_id, max_lines=max_lines)
+        return {
+            "id": task_id,
+            "log": log_text,
+            "log_available": bool(log_text),
+            "log_truncated": truncated,
+            "reproduce_command": self.reproduce_command(task),
+        }
 
     def count(self) -> int:
         """当前内存中的任务总数（含已结束任务）。"""
@@ -529,6 +673,7 @@ class DownloadManager:
             task.speed = None
             task.eta = None
         self.persist(task)
+        self._notify()
         return task
 
     # ------------------------------------------------------------------
@@ -670,6 +815,7 @@ class DownloadManager:
         discard = task.status in ("failed", "cancelled")
         if discard:
             shutil.rmtree(self.download_dir / task_id, ignore_errors=True)
+        self._notify()
         return {"id": task_id, "removed_files": discard}
 
     def remove_finished(self) -> int:
@@ -702,6 +848,7 @@ class DownloadManager:
         for tid, status in removed:
             if status in ("failed", "cancelled"):
                 shutil.rmtree(self.download_dir / tid, ignore_errors=True)
+        self._notify()
         return len(removed)
 
     # ------------------------------------------------------------------
@@ -730,6 +877,7 @@ class DownloadManager:
             task.eta = None
             task.current_stream = None
         self.persist(task)
+        self._notify()
         return True
 
     def _finish(self, task: DownloadTask, title: Optional[str],
@@ -747,6 +895,7 @@ class DownloadManager:
             task.eta = None
             task.current_stream = None
         self.persist(task)
+        self._notify()
         return True
 
     def _fail(self, task: DownloadTask, error: str) -> bool:
@@ -762,6 +911,7 @@ class DownloadManager:
             task.current_stream = None
             task.error = error
         self.persist(task)
+        self._notify()
         return True
 
     def _cleanup_cancelled(self, task: DownloadTask, task_dir: Path) -> None:
@@ -777,6 +927,7 @@ class DownloadManager:
             task.current_stream = None
         self.persist(task)
         shutil.rmtree(task_dir, ignore_errors=True)
+        self._notify()
 
     def _is_cancelled(self, task: DownloadTask) -> bool:
         with self._lock:
@@ -1143,7 +1294,7 @@ class DownloadManager:
             task.speed = None
             task.eta = None
             self.persist(task)
-
+        self._notify()
 
     @staticmethod
     def _progress_totals(data: dict, task: DownloadTask) -> tuple:

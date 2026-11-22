@@ -54,6 +54,8 @@
     ├── test_formats.py           # 输出格式预设的完整性
     ├── test_chunk_size.py        # HTTP_CHUNK_SIZE 单位解析
     ├── test_progress.py          # 多流进度累计与后期处理阶段
+    ├── test_queue_position.py    # 并发配置与排队位置
+    ├── test_diagnostics.py       # 失败日志末尾与复现命令
     ├── test_task_store.py        # 任务持久化、坏库隔离与重启恢复
     ├── test_access_log.py        # 轮询日志过滤
     ├── test_cookie_upload.py     # Cookie 上传限制与 app.main 路由

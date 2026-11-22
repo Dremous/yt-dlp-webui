@@ -87,6 +87,15 @@ docker exec yt-dlp-webui tail -n 100 /config/webui.log    # 或进容器看
 > 也可以交给 Docker 自己轮转：`--log-opt max-size=10m --log-opt max-file=5`。
 > 两者不冲突——文件那份方便拷走，`docker logs` 那份方便 `docker logs -f`。
 
+## SSE 与反向代理
+
+任务页通过 `GET /api/events` 的 SSE 长连接接收变化，连接失败时前端自动退回轮询。
+反向代理如果开启了响应缓冲，事件会被攒住，表现为界面进度长时间不动：
+
+- Nginx：对 `/api/events` 关闭 `proxy_buffering`，或透传 `X-Accel-Buffering: no`（服务端已发送该头）；
+- Caddy / Traefik：默认不缓冲 SSE，通常无需额外配置；
+- 只能配置缓冲大小时，把该路径的超时调大，避免长连接被提前断开。
+
 ## 本地开发
 
 ```bash
@@ -118,7 +127,8 @@ python -m unittest discover -s tests -v
 | `BGUTIL_VERSION` | `2.0.2` | compose 中 `bgutil-provider` 镜像版本；需与镜像内插件版本一致 |
 | `HTTP_CHUNK_SIZE` | `512M` | 单块大小，支持 `512M` / `1024K` / 字节数；`0` = 不分块 |
 | `TASKS_DB` | `<COOKIE_FILE 所在目录>/tasks.db` | 任务记录库（SQLite）路径，默认与 Cookie 同卷；库不可写时删除会写同名 `.deleted` 墓碑 |
-| `ACCESS_LOG_QUIET` | `1` | 置 `0` 恢复每条请求的 access log；默认静音成功的 `/api/tasks`、`/api/files` 轮询与 `/api/formats` 健康检查 |
+| `MAX_CONCURRENT_DOWNLOADS` | `3` | 同时下载的任务数，范围 1–10；非法或越界值自动回退/钳制，超出任务按创建顺序排队 |
+| `ACCESS_LOG_QUIET` | `1` | 置 `0` 恢复每条请求的 access log；默认静音成功的 `/api/tasks`、`/api/files` 轮询、`/api/events` SSE 与 `/api/formats` 健康检查 |
 | `LOG_FILE` | `/config/webui.log` | 运行日志文件路径；置 `none` 则只走 `docker logs` |
 | `LOG_LEVEL` | `INFO` | 日志级别：`DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `LOG_MAX_MB` | `10` | 单个日志文件上限（MB），超出后轮转；`0` = 不轮转 |

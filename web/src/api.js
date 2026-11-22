@@ -37,6 +37,12 @@ export const api = {
       check(r, "加载任务失败")
     ),
 
+  // 失败任务诊断：日志末尾与复现命令
+  taskDiagnostics: (id, tail = 200) =>
+    fetch(
+      `/api/tasks/${encodeURIComponent(id)}/diagnostics?tail=${encodeURIComponent(tail)}`
+    ).then((r) => check(r, "加载任务诊断失败")),
+
   files: () => fetch("/api/files").then((r) => check(r, "加载文件失败")),
 
   cancelTask: (id) =>

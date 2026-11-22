@@ -3,7 +3,9 @@
 功能：
 - POST /api/download  提交下载任务
 - GET  /api/formats   可用输出格式
-- GET  /api/tasks     任务列表（前端轮询）
+- GET  /api/tasks     任务列表（轮询兜底；含 queue_position）
+- GET  /api/events    任务变化 SSE 事件流
+- GET  /api/tasks/{task_id}/diagnostics  失败任务日志与复现命令
 - DELETE /api/tasks/{task_id}  删除一个已结束的任务记录
 - POST /api/tasks/cleanup      清理全部已结束的任务记录
 - GET  /api/files     已下载文件列表
@@ -32,7 +34,7 @@ from typing import Optional
 
 import yt_dlp
 from fastapi import FastAPI, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -133,6 +135,18 @@ def start_download(req: DownloadRequest):
 
 @app.get("/api/tasks")
 def list_tasks(limit: int = Query(30, ge=1, le=50)):
+    return _tasks_payload(limit)
+
+
+# SSE 每次最多推送的任务数；与 /api/tasks 默认一致，避免前端首次连接拿到
+# 超出列表页展示范围的数据。
+SSE_TASK_LIMIT = 30
+SSE_KEEPALIVE_SECONDS = 15
+SSE_MIN_INTERVAL_SECONDS = 0.5
+
+
+def _tasks_payload(limit: int = 30) -> dict:
+    """任务列表和 SSE 共用的一份响应形状，避免两个接口字段漂移。"""
     # ended 是全量计数：前端用它决定「清理已结束」按钮是否出现，
     # 只数 limit 之内的任务会漏掉列表之外的可清理项。
     return {
@@ -140,6 +154,47 @@ def list_tasks(limit: int = Query(30, ge=1, le=50)):
         "ended": manager.count_ended(),
         "tasks": manager.snapshot(limit),
     }
+
+
+def _sse_event(event: str, payload: dict) -> str:
+    """把 JSON 编码成 SSE 帧；ensure_ascii=False 保留中文任务标题。"""
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+@app.get("/api/events")
+def task_events(limit: int = Query(SSE_TASK_LIMIT, ge=1, le=50)):
+    """任务变化的事件流。
+
+    采用 SSE 而不是 WebSocket：浏览器原生 EventSource 自动重连，服务端仍然
+    是普通 HTTP，反代只需关掉缓冲。每次任务状态/进度变化唤醒一次，生成器
+    自带 0.5 秒节流，避免 yt-dlp 每个 chunk 都推一帧。
+    """
+    def generate():
+        last_payload = None
+        while True:
+            seq = manager.event_seq
+            payload = _sse_event("tasks", _tasks_payload(limit))
+            if payload != last_payload:
+                yield payload
+                last_payload = payload
+                # 进度回调可能非常密集；把 0.5 秒内的变化合并成下一帧。
+                time.sleep(SSE_MIN_INTERVAL_SECONDS)
+            else:
+                # 没有变化时发注释心跳，防止代理/浏览器把长连接判死。
+                yield ": keep-alive\n\n"
+            manager.wait_for_event(seq, timeout=SSE_KEEPALIVE_SECONDS)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            # nginx 默认会缓冲代理响应，SSE 会被攒住；显式关闭。
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/tasks/{task_id}/cancel")
@@ -172,6 +227,24 @@ def cleanup_tasks():
     return {"ok": True, "removed": manager.remove_finished()}
 
 
+@app.get("/api/tasks/{task_id}/diagnostics")
+def task_diagnostics(task_id: str, tail: int = Query(200, ge=1, le=1000)):
+    """失败任务诊断：yt-dlp 日志末尾 + 可复制的复现命令。"""
+    try:
+        return manager.diagnostics(task_id, max_lines=tail)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="任务不存在") from None
+
+
+# 任务目录名是 uuid4().hex[:8]；只在文件列表展示层去掉这个前缀，
+# 实际路径仍保留任务目录，断点续传、取消清理和下载链接都不受影响。
+_TASK_DIR_PREFIX_RE = re.compile(r"^[0-9a-f]{8}/", re.IGNORECASE)
+
+
+def _display_file_name(name: str) -> str:
+    return _TASK_DIR_PREFIX_RE.sub("", name, count=1)
+
+
 @app.get("/api/files")
 def list_files():
     files = []
@@ -197,6 +270,8 @@ def list_files():
     for name, mtime, size in scanned:
         files.append({
             "name": name,
+            # 文件名展示去掉 <task_id>/ 前缀；name 仍保留完整相对路径供下载/删除。
+            "display_name": _display_file_name(name),
             "size": size,
             "mtime": int(mtime),
         })

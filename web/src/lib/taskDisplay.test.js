@@ -79,3 +79,33 @@ test("单流任务不额外标注轨道", () => {
   assert.equal(display.streamLabel, null);
   assert.equal(display.ariaLabel, "下载进度");
 });
+
+test("排队任务显示前方还有几个任务", () => {
+  const display = getTaskDisplay(
+    { status: "queued", queue_position: 3 },
+    { label: "排队中", color: "default" }
+  );
+
+  assert.equal(display.label, "排队中 · 前方 2 个");
+  assert.equal(display.queuePosition, 3);
+  assert.equal(display.ariaLabel, "排队进度");
+});
+
+test("排队第一位显示即将开始", () => {
+  const display = getTaskDisplay(
+    { status: "queued", queue_position: 1 },
+    { label: "排队中", color: "default" }
+  );
+
+  assert.equal(display.label, "排队中 · 即将开始");
+});
+
+test("没有排队位置时保持排队中文案", () => {
+  const display = getTaskDisplay(
+    { status: "queued", queue_position: null },
+    { label: "排队中", color: "default" }
+  );
+
+  assert.equal(display.label, "排队中");
+  assert.equal(display.queuePosition, null);
+});

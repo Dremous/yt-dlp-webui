@@ -21,6 +21,7 @@ export default function App() {
   const [cookie, setCookie] = useState({ active: false });
   const [proxy, setProxy] = useState({ active: false, url: "", hasCredentials: false });
   const [about, setAbout] = useState(null);
+  const [sseConnected, setSseConnected] = useState(false);
 
   const motionSafe = useMotionSafe();
 
@@ -50,19 +51,21 @@ export default function App() {
     api.about().then(setAbout).catch((e) => console.warn("加载关于信息失败", e));
   }, [refreshCookie]);
 
+  const applyTasks = useCallback((data) => {
+    setTasks(data.tasks || []);
+    setTaskTotal(data.total ?? 0);
+    setTaskEnded(data.ended ?? 0);
+  }, []);
+
   const refreshTasks = useCallback(() => {
     const seq = ++tasksSeq.current;
     api
       .tasks(30) // 只拉最近 30 条，避免全量传输
       .then((data) => {
-        if (seq === tasksSeq.current) {
-          setTasks(data.tasks);
-          setTaskTotal(data.total);
-          setTaskEnded(data.ended ?? 0);
-        }
+        if (seq === tasksSeq.current) applyTasks(data);
       })
       .catch((e) => console.warn("加载任务失败", e));
-  }, []);
+  }, [applyTasks]);
 
   const refreshFiles = useCallback(() => {
     const seq = ++filesSeq.current;
@@ -91,11 +94,41 @@ export default function App() {
     refreshFiles();
   }, [refreshFiles]);
 
+  // 优先用 SSE 接收任务变化；EventSource 不可用、连接失败或服务端不支持时，
+  // 自动退回原来的全量轮询（活动任务 1.5s，空闲 10s）。
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return undefined;
+    const source = new EventSource("/api/events?limit=30");
+
+    const onTasks = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        // 让仍在途的轮询响应失效，避免旧快照覆盖 SSE 的新数据。
+        tasksSeq.current += 1;
+        applyTasks(data);
+        setSseConnected(true);
+      } catch (e) {
+        console.warn("解析 SSE 任务事件失败", e);
+      }
+    };
+    const onError = () => setSseConnected(false);
+
+    source.addEventListener("tasks", onTasks);
+    source.addEventListener("error", onError);
+    return () => {
+      source.removeEventListener("tasks", onTasks);
+      source.removeEventListener("error", onError);
+      source.close();
+    };
+  }, [applyTasks]);
+
   useEffect(() => {
     refreshTasks();
+    // SSE 正常时不再轮询；断线期间用轮询兜底，SSE 恢复并收到事件后自动停止。
+    if (sseConnected) return undefined;
     const timer = setInterval(refreshTasks, hasActiveTask ? 1500 : 10000);
     return () => clearInterval(timer);
-  }, [refreshTasks, hasActiveTask]);
+  }, [refreshTasks, hasActiveTask, sseConnected]);
 
   const afterSubmit = useCallback(() => refreshTasks(), [refreshTasks]);
 

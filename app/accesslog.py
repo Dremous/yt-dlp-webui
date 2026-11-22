@@ -1,15 +1,16 @@
 """access log 过滤：把前端轮询刷屏的那几行静音，但保留报错。
 
-前端在有待处理任务时每 1.5 秒拉一次 /api/tasks（空闲时降到 10 秒），每一条都会
-在 uvicorn 的 access log 里打一行，`docker logs` 很快只剩这一种重复行。
-这里只滤掉「成功的轮询请求」；4xx/5xx 照常打印——排查时最需要的正是它们。
+前端优先用 SSE 接收任务变化；EventSource 不可用或断线时才退回轮询
+（有活动任务 1.5 秒，空闲 10 秒）。这里滤掉成功的轮询请求与 SSE 建连日志；
+4xx/5xx 照常打印——排查时最需要的正是它们。
 """
 
 import logging
 from typing import Iterable
 
 # 前端轮询 + Docker 健康检查（每 30 秒一次 /api/formats）
-QUIET_PATHS = ("/api/tasks", "/api/files", "/api/formats")
+# SSE 连接只在建立时打一条 access log，也加入静音名单，避免逐条连接刷屏。
+QUIET_PATHS = ("/api/tasks", "/api/files", "/api/formats", "/api/events")
 
 
 class QuietPollingFilter(logging.Filter):

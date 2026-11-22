@@ -25,6 +25,7 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../api.js";
 import EmptyState from "./EmptyState.jsx";
+import { getFileDisplayName } from "../lib/fileDisplay.js";
 import { rowItem, useMotionSafe } from "../lib/motion.js";
 
 // 依据扩展名选择文件图标与配色
@@ -158,6 +159,8 @@ export default function FileList({ files, onChanged }) {
 function FileRow({ file, onDelete }) {
   const motionSafe = useMotionSafe();
   const { Icon, color } = fileMeta(file.name);
+  // 展示层隐藏任务 UUID 前缀；name 仍用于下载和删除。
+  const label = getFileDisplayName(file);
 
   return (
     <motion.div
@@ -170,7 +173,7 @@ function FileRow({ file, onDelete }) {
     >
       <Icon size={20} weight="duotone" className={`shrink-0 ${color}`} aria-hidden="true" />
       <div className="flex-1 min-w-0">
-        <span className="block truncate text-sm text-slate-200">{file.name}</span>
+        <span className="block truncate text-sm text-slate-200">{label}</span>
         <span className="sm:hidden text-xs text-slate-500">
           {formatSize(file.size)} · {formatTime(file.mtime)}
         </span>
@@ -191,7 +194,7 @@ function FileRow({ file, onDelete }) {
           color="success"
           variant="flat"
           className="transition-ui"
-          aria-label={`下载 ${file.name}`}
+          aria-label={`下载 ${label}`}
         >
           <DownloadSimple size={15} weight="bold" aria-hidden="true" />
         </Button>
@@ -203,7 +206,7 @@ function FileRow({ file, onDelete }) {
           variant="light"
           onPress={onDelete}
           className="transition-ui"
-          aria-label={`删除 ${file.name}`}
+          aria-label={`删除 ${label}`}
         >
           <Trash size={15} weight="bold" aria-hidden="true" />
         </Button>
