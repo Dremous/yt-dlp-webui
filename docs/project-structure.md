@@ -42,6 +42,7 @@
 │   ├── downloader.py             # 任务调度、并发、进度、代理、Cookie
 │   ├── tasklog.py                # 日志收集、凭证脱敏与失败摘要
 │   ├── store.py                  # 任务记录持久化（SQLite，损坏自动隔离）
+│   ├── ytdl_options.py           # 全局 yt-dlp 选项与命名预设、受保护键过滤
 │   ├── logconfig.py              # 运行日志落盘与轮转（LOG_FILE 等）
 │   ├── accesslog.py              # access log 降噪（轮询与健康检查）
 │   ├── serve.py                  # 容器入口：配好日志再启动 uvicorn
@@ -57,6 +58,9 @@
     ├── test_queue_position.py    # 并发配置与排队位置
     ├── test_diagnostics.py       # 失败日志末尾与复现命令
     ├── test_task_store.py        # 任务持久化、坏库隔离与重启恢复
+    ├── test_output_template.py   # 输出模板与任务目录路径约束
+    ├── test_ytdl_options.py      # 全局选项、命名预设与保护键
+    ├── test_retention.py         # 结束任务记录保留与删除文件策略
     ├── test_access_log.py        # 轮询日志过滤
     ├── test_cookie_upload.py     # Cookie 上传限制与 app.main 路由
     ├── test_dockerfile.py        # 健康检查/ compose 端口跟随 PORT

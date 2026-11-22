@@ -13,6 +13,7 @@ import AboutButton from "./components/AboutButton.jsx";
 
 export default function App() {
   const [formats, setFormats] = useState([]);
+  const [presets, setPresets] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [taskTotal, setTaskTotal] = useState(0);
   // 已结束任务的全量计数（后端统计，不受列表 limit 影响）
@@ -39,6 +40,7 @@ export default function App() {
   // 加载格式、Cookie 状态、代理状态、应用信息
   useEffect(() => {
     api.formats().then(setFormats).catch((e) => console.warn("加载格式失败", e));
+    api.presets().then(setPresets).catch((e) => console.warn("加载附加选项失败", e));
     refreshCookie();
     api
       .proxyStatus()
@@ -168,7 +170,7 @@ export default function App() {
       </motion.div>
 
       <motion.div variants={cardItem}>
-        <DownloadForm formats={formats} onSubmit={afterSubmit} />
+        <DownloadForm formats={formats} presets={presets} onSubmit={afterSubmit} />
       </motion.div>
 
       <motion.div variants={cardItem} className="mt-4">
@@ -196,6 +198,7 @@ export default function App() {
           onChanged={refreshTasks}
           total={taskTotal}
           ended={taskEnded}
+          deleteFileOnTrashcan={!!about?.delete_file_on_trashcan}
         />
       </motion.div>
 

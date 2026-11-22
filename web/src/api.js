@@ -25,11 +25,13 @@ const check = async (res, msg) => {
 export const api = {
   formats: () => fetch("/api/formats").then((r) => check(r, "加载格式失败")),
 
-  download: (url, format) =>
+  presets: () => fetch("/api/presets").then((r) => check(r, "加载附加选项失败")),
+
+  download: (url, format, preset) =>
     mutate("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, format }),
+      body: JSON.stringify({ url, format, preset: preset || null }),
     }).then((r) => check(r, "下载失败")),
 
   tasks: (limit) =>

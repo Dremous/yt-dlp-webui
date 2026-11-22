@@ -45,19 +45,26 @@ const STATE_META = {
 // 只有已结束的任务允许删除：进行中的必须先取消，避免和后台线程争抢同一目录
 const ENDED_STATES = ["finished", "failed", "cancelled"];
 
-// 确认弹窗的文案随状态变化：删已完成任务不会动磁盘上的视频文件
-function pendingMessage(pending) {
+// 确认弹窗的文案随 DELETE_FILE_ON_TRASHCAN 变化：默认只删记录，不动磁盘文件
+function pendingMessage(pending, deleteFiles) {
   if (!pending) return "";
   if (pending.kind === "all") {
-    return "将移除所有已结束的任务记录。失败/取消的任务会连带清理临时文件与日志；已完成任务的视频文件会保留在磁盘上。";
+    return deleteFiles
+      ? "将移除所有已结束的任务记录，并删除对应任务目录（含已下载文件、临时文件与日志）。此操作不可恢复。"
+      : "将移除所有已结束的任务记录；任务目录、已下载文件与失败日志都保留在磁盘上。";
   }
-  if (pending.task.status === "finished") {
-    return "仅移除任务记录，已下载的文件会保留在磁盘上。";
-  }
-  return "将移除任务记录，并清理该任务的临时文件与日志。";
+  return deleteFiles
+    ? "将移除任务记录，并删除该任务目录（含已下载文件、临时文件与日志）。此操作不可恢复。"
+    : "仅移除任务记录；任务目录、已下载文件与临时文件都保留在磁盘上。";
 }
 
-export default function TaskList({ tasks, onChanged, total, ended = 0 }) {
+export default function TaskList({
+  tasks,
+  onChanged,
+  total,
+  ended = 0,
+  deleteFileOnTrashcan = false,
+}) {
   const shown = tasks.slice(0, 30);
   // 待删除目标：{ kind: "one", task } 或 { kind: "all" }；null 表示弹窗空闲
   const [pending, setPending] = useState(null);
@@ -90,7 +97,7 @@ export default function TaskList({ tasks, onChanged, total, ended = 0 }) {
         addToast({
           title: "已删除",
           description: data.removed_files
-            ? "任务记录与临时文件已清理"
+            ? "任务记录与任务目录已清理"
             : "任务记录已移除，文件已保留",
           color: "success",
         });
@@ -176,7 +183,7 @@ export default function TaskList({ tasks, onChanged, total, ended = 0 }) {
                 </ModalHeader>
                 <ModalBody>
                   <p className="text-sm text-slate-300 break-words">
-                    {pendingMessage(pending)}
+                    {pendingMessage(pending, deleteFileOnTrashcan)}
                   </p>
                 </ModalBody>
                 <ModalFooter>
@@ -252,7 +259,7 @@ function TaskItem({ task, onChanged, onDelete }) {
 
   async function handleRetry() {
     try {
-      await api.download(task.url, task.format);
+      await api.download(task.url, task.format, task.preset);
       addToast({ title: "已重新提交", color: "success" });
       onChanged();
     } catch (e) {

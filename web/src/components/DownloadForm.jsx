@@ -14,9 +14,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { DownloadSimple, LinkSimple, WarningCircle } from "@phosphor-icons/react";
 import { api } from "../api.js";
 
-export default function DownloadForm({ formats, onSubmit }) {
+export default function DownloadForm({ formats, presets = [], onSubmit }) {
   const [url, setUrl] = useState("");
   const [format, setFormat] = useState("");
+  const [preset, setPreset] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -28,6 +29,10 @@ export default function DownloadForm({ formats, onSubmit }) {
     }
   }, [formats, format]);
 
+  useEffect(() => {
+    if (preset && !presets.some((p) => p.id === preset)) setPreset("");
+  }, [presets, preset]);
+
   async function handleSubmit(e) {
     e.preventDefault();
     const trimmed = url.trim();
@@ -37,7 +42,7 @@ export default function DownloadForm({ formats, onSubmit }) {
     setLoading(true);
     setError("");
     try {
-      await api.download(trimmed, target);
+      await api.download(trimmed, target, preset);
       setUrl("");
       addToast({
         title: "任务已提交",
@@ -100,6 +105,31 @@ export default function DownloadForm({ formats, onSubmit }) {
                 <SelectItem key={f.id}>{f.label}</SelectItem>
               ))}
             </Select>
+            {presets.length > 0 && (
+              <Select
+                label="附加选项"
+                selectedKeys={preset ? [preset] : ["__none__"]}
+                onSelectionChange={(keys) => {
+                  const k = Array.from(keys)[0];
+                  setPreset(k && k !== "__none__" ? String(k) : "");
+                }}
+                className="sm:w-56"
+                variant="bordered"
+                isDisabled={loading}
+                classNames={{
+                  popoverContent:
+                    "bg-[#0f1626] border border-[#2a3450] rounded-xl shadow-2xl shadow-black/50",
+                  listbox: "bg-transparent text-slate-200",
+                }}
+              >
+                <SelectItem key="__none__">不使用</SelectItem>
+                {presets.map((p) => (
+                  <SelectItem key={p.id} description={p.description}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </Select>
+            )}
             <Button
               type="submit"
               disableRipple

@@ -132,6 +132,11 @@ export default function TaskDiagnosticsModal({ task, isOpen, onOpenChange }) {
 
                   <section className="flex flex-col gap-2">
                     <h3 className="text-sm font-semibold text-slate-200">复现命令</h3>
+                    {data?.preset && (
+                      <p className="text-xs text-amber-400 break-all">
+                        该任务使用了附加预设「{data.preset}」；复现命令只含基础格式参数，不含预设与全局选项。
+                      </p>
+                    )}
                     <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[#26304a] bg-[#0d1422] p-3 text-xs leading-relaxed text-slate-300 font-mono-ui">
                       {data?.reproduce_command || "—"}
                     </pre>

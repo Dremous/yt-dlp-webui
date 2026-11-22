@@ -50,6 +50,7 @@ from .logconfig import setup_logging
 from .security import LanGuardMiddleware
 from .store import TaskStore
 from .tasklog import redact
+from .ytdl_options import public_preset_list
 
 # 镜像标签版本：Docker 构建时由 workflow 注入（DATE-SHORT_SHA），本地开发回退为 dev
 APP_VERSION = os.environ.get("APP_VERSION", "dev")
@@ -100,6 +101,11 @@ class DownloadRequest(BaseModel):
         DEFAULT_FORMAT,
         description="输出格式的预设 id，取值见 GET /api/formats（如 best / mp4 / mp4_1080 / mp3 / m4a）",
     )
+    preset: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="可选的命名 yt-dlp 附加预设 id，取值见 GET /api/presets",
+    )
 
 
 class ProxyRequest(BaseModel):
@@ -120,6 +126,12 @@ def get_formats():
     return [{"id": k, "label": v["label"]} for k, v in FORMATS.items()]
 
 
+@app.get("/api/presets")
+def get_presets():
+    """命名 yt-dlp 附加预设；选项本身不下发，避免前端构造任意参数。"""
+    return public_preset_list()
+
+
 @app.post("/api/download")
 def start_download(req: DownloadRequest):
     url = req.url.strip()
@@ -129,7 +141,10 @@ def start_download(req: DownloadRequest):
         raise HTTPException(status_code=400, detail="请输入合法的 http(s) 链接")
     if req.format not in FORMATS:
         raise HTTPException(status_code=400, detail=f"不支持的格式：{req.format}")
-    task = manager.submit(url, req.format)
+    try:
+        task = manager.submit(url, req.format, preset=req.preset)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"task_id": task.id}
 
 
@@ -730,6 +745,9 @@ def about():
         "version": APP_VERSION,                    # 镜像标签版本（如 20261016-abc1234）
         "ffmpeg_version": _ffmpeg_version(),       # slim/latest 内的实际 ffmpeg 构建版本
         "yt_dlp_version": yt_dlp.version.__version__,
+        "output_template": manager.output_template,
+        "clear_completed_after": manager.clear_completed_after,
+        "delete_file_on_trashcan": manager.delete_file_on_trashcan,
         "author": "Dremous",
         "repo": "https://github.com/Dremous/yt-dlp-webui",
     }

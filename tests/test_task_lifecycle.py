@@ -56,7 +56,7 @@ class RemoveTaskTest(RemovalTestBase):
     def test_failed_task_removes_record_and_directory(self):
         task_dir = self._seed("a1", "failed", ["yt-dlp.log", "video.mp4.part"])
 
-        result = self.manager.remove_task("a1")
+        result = self.manager.remove_task("a1", delete_files=True)
 
         self.assertTrue(result["removed_files"])
         self.assertIsNone(self.manager.get("a1"))
@@ -65,7 +65,7 @@ class RemoveTaskTest(RemovalTestBase):
     def test_cancelled_task_removes_record_and_directory(self):
         task_dir = self._seed("a2", "cancelled", ["video.mp4.part"])
 
-        result = self.manager.remove_task("a2")
+        result = self.manager.remove_task("a2", delete_files=True)
 
         self.assertTrue(result["removed_files"])
         self.assertIsNone(self.manager.get("a2"))
@@ -117,8 +117,9 @@ class RemoveFinishedTest(RemovalTestBase):
         self.assertIsNotNone(self.manager.get("b3"))
         self.assertIsNotNone(self.manager.get("b4"))
 
-        self.assertFalse(failed_dir.exists())     # 失败任务连目录一起清
-        self.assertTrue(finished_dir.exists())    # 已完成任务保留成品
+        # 默认 DELETE_FILE_ON_TRASHCAN=false：只删记录，所有任务目录都保留
+        self.assertTrue(failed_dir.exists())
+        self.assertTrue(finished_dir.exists())
         self.assertTrue(running_dir.exists())
         self.assertTrue(queued_dir.exists())
 

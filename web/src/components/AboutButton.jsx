@@ -26,6 +26,15 @@ function InfoRow({ label, children }) {
   );
 }
 
+// 把 CLEAR_COMPLETED_AFTER 的秒数换成一眼能读的量级
+function retentionLabel(seconds) {
+  if (!seconds || seconds <= 0) return "不自动清理";
+  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时`;
+  return `${Math.round(seconds / 86400)} 天`;
+}
+
 export default function AboutButton({ about }) {
   const { isOpen, onOpen, onOpenChange } = useDisclosure();
 
@@ -71,6 +80,15 @@ export default function AboutButton({ about }) {
                       {about.ffmpeg_version || "不可用"}
                     </InfoRow>
                     <InfoRow label="yt-dlp 版本">{about.yt_dlp_version}</InfoRow>
+                    <InfoRow label="输出模板">
+                      {about.output_template || "默认"}
+                    </InfoRow>
+                    <InfoRow label="结束记录保留">
+                      {retentionLabel(about.clear_completed_after)}
+                    </InfoRow>
+                    <InfoRow label="删除任务时清理文件">
+                      {about.delete_file_on_trashcan ? "是" : "否"}
+                    </InfoRow>
                     <InfoRow label="作者">{about.author}</InfoRow>
                   </div>
                 ) : (

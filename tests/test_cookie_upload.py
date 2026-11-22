@@ -183,6 +183,26 @@ class MainRoutesTest(unittest.TestCase):
         self.assertIn("best", ids)
         self.assertIn("mp3", ids)
 
+    def test_presets_route_returns_only_public_fields(self):
+        raw = json.dumps(
+            {
+                "subs": {
+                    "label": "下载字幕",
+                    "options": {"writesubtitles": True, "subtitleslangs": ["en"]},
+                }
+            }
+        )
+        with mock.patch.dict(os.environ, {"YTDL_OPTIONS_PRESETS": raw}):
+            response = self.client.get("/api/presets")
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(
+            data,
+            [{"id": "subs", "label": "下载字幕", "description": ""}],
+        )
+        self.assertNotIn("options", data[0])
+
     def test_about_route(self):
         response = self.client.get("/api/about")
         self.assertEqual(response.status_code, 200)
@@ -192,6 +212,9 @@ class MainRoutesTest(unittest.TestCase):
         self.assertIn("version", data)
         self.assertIn("ffmpeg_version", data)
         self.assertIsInstance(data["ffmpeg_version"], str)
+        self.assertIn("output_template", data)
+        self.assertIsInstance(data["clear_completed_after"], int)
+        self.assertIsInstance(data["delete_file_on_trashcan"], bool)
 
     def test_about_route_reports_ffmpeg_build_version(self):
         with mock.patch.object(main, "_ffmpeg_version", return_value="n9.0.2-test"):

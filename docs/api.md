@@ -6,12 +6,13 @@
 |---|---|---|
 | GET | `/` | Web 界面 |
 | GET | `/api/formats` | 可用输出格式 |
-| POST | `/api/download` | 提交下载任务，body: `{"url": "...", "format": "best"}`（`format` 缺省即 `best`）；取值见 `/api/formats` |
+| GET | `/api/presets` | 命名 yt-dlp 附加预设，仅返回 `id` / `label` / `description`；选项本身不下发 |
+| POST | `/api/download` | 提交下载任务，body: `{"url": "...", "format": "best", "preset": "..."}`；`format` 缺省即 `best`，`preset` 可省略，未知预设返回 400 |
 | GET | `/api/tasks?limit=N` | 任务列表（含进度、后期处理阶段 `stage`、排队位置 `queue_position` 与全量已结束计数 `ended`；limit 默认 30，上限 50） |
 | GET | `/api/events?limit=N` | SSE 任务事件流：事件名 `tasks`，payload 与 `/api/tasks` 相同；任务帧最多每 0.5 秒一条，无变化时每 15 秒发送 `: keep-alive` 注释 |
 | POST | `/api/tasks/{task_id}/cancel` | 取消排队/下载中的任务（失败/已取消任务不可取消） |
-| DELETE | `/api/tasks/{task_id}` | 删除一个已结束的任务记录（失败/取消的任务连带清理任务目录，已完成的保留文件） |
-| POST | `/api/tasks/cleanup` | 清理全部已结束的任务记录，返回实际删除数量 |
+| DELETE | `/api/tasks/{task_id}` | 删除一个已结束的任务记录；是否连带删除任务目录由 `DELETE_FILE_ON_TRASHCAN` 决定（默认只删记录），返回 `removed_files` |
+| POST | `/api/tasks/cleanup` | 清理全部已结束的任务记录，返回实际删除数量；磁盘策略同 `DELETE_FILE_ON_TRASHCAN` |
 | GET | `/api/tasks/{task_id}/diagnostics?tail=N` | 失败任务诊断：返回日志末尾 `log`、`log_available`、`log_truncated` 与可复制的 `reproduce_command`；`tail` 默认 200，上限 1000 |
 | GET | `/api/files` | 已下载文件列表；每项含完整相对路径 `name` 与去掉任务 UUID 前缀的展示名 `display_name` |
 | GET | `/files/{filename:path}` | 下载指定文件（相对路径，含任务子目录） |
@@ -23,7 +24,7 @@
 | PUT | `/api/proxy` | 保存代理，body: `{"url": "http://host.docker.internal:7890"}`；响应同样只返回脱敏地址 |
 | DELETE | `/api/proxy` | 清除代理，恢复直连 |
 | POST | `/api/proxy/test` | 测试代理能否连通 YouTube（body 可传 `{"url": "..."}` 测未保存的地址） |
-| GET | `/api/about` | 应用信息（应用版本 / ffmpeg 版本 / yt-dlp 版本 / 作者） |
+| GET | `/api/about` | 应用信息（应用版本 / ffmpeg 版本 / yt-dlp 版本 / 输出模板 / 结束记录保留秒数 / 删除任务是否清理文件 / 作者） |
 
 所有 `POST` / `PUT` / `PATCH` / `DELETE` 请求必须带 `X-WebUI-Request: 1`（Web 前端会自动携带）。
 这是低成本 CSRF 防护：跨站表单/脚本无法设置该自定义头，浏览器会先发 CORS 预检，而本服务不开放 CORS。

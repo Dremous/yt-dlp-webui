@@ -24,6 +24,17 @@ services:
       - POT_PROVIDER_URL=http://bgutil-provider:4416
       # 同时下载的任务数（1-10，默认 3）；超出任务按创建顺序排队。
       - MAX_CONCURRENT_DOWNLOADS=${MAX_CONCURRENT_DOWNLOADS:-3}
+      # 任务目录内的输出模板；留空使用默认“标题 [id].扩展名”。
+      - OUTPUT_TEMPLATE=${OUTPUT_TEMPLATE:-}
+      # 全局 yt-dlp 选项（JSON）与命名预设；同时提供文件路径时，文件中的同名键优先。
+      - YTDL_OPTIONS=${YTDL_OPTIONS:-}
+      - YTDL_OPTIONS_FILE=${YTDL_OPTIONS_FILE:-}
+      - YTDL_OPTIONS_PRESETS=${YTDL_OPTIONS_PRESETS:-}
+      - YTDL_OPTIONS_PRESETS_FILE=${YTDL_OPTIONS_PRESETS_FILE:-}
+      # 已结束任务记录保留秒数；0（默认）= 不自动清理，只删记录不删文件。
+      - CLEAR_COMPLETED_AFTER=${CLEAR_COMPLETED_AFTER:-0}
+      # 手动删除任务时是否连带删除任务目录（含已下载文件）；默认 false。
+      - DELETE_FILE_ON_TRASHCAN=${DELETE_FILE_ON_TRASHCAN:-false}
       # 运行日志落盘（轮转与级别可用 LOG_MAX_MB / LOG_BACKUPS / LOG_LEVEL 调整）
       - LOG_FILE=/config/webui.log
       # 容器内监听端口；与上面的 ports 映射使用同一个变量

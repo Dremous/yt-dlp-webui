@@ -127,6 +127,13 @@ python -m unittest discover -s tests -v
 | `BGUTIL_VERSION` | `2.0.2` | compose 中 `bgutil-provider` 镜像版本；需与镜像内插件版本一致 |
 | `HTTP_CHUNK_SIZE` | `512M` | 单块大小，支持 `512M` / `1024K` / 字节数；`0` = 不分块 |
 | `TASKS_DB` | `<COOKIE_FILE 所在目录>/tasks.db` | 任务记录库（SQLite）路径，默认与 Cookie 同卷；库不可写时删除会写同名 `.deleted` 墓碑 |
+| `OUTPUT_TEMPLATE` | `%(title).100B [%(id)s].%(ext)s` | 任务目录内的 yt-dlp 输出模板；禁止绝对路径和 `..`，支持子目录（如 `%(uploader)s/%(title)s.%(ext)s`），最终路径还会被限制在任务目录内 |
+| `YTDL_OPTIONS` | 空 | 全局 yt-dlp 选项 JSON，作用于所有任务；受保护键（`outtmpl`、`paths`、`proxy`、`format` 等）会被忽略 |
+| `YTDL_OPTIONS_FILE` | 空 | 全局选项 JSON 文件路径；同名键覆盖 `YTDL_OPTIONS`，适合挂载只读配置 |
+| `YTDL_OPTIONS_PRESETS` | 空 | 命名预设 JSON，形状 `{"name":{"label":"...","description":"...","options":{...}}}`；前端下拉只展示 label/description |
+| `YTDL_OPTIONS_PRESETS_FILE` | 空 | 命名预设 JSON 文件路径；同名预设覆盖 `YTDL_OPTIONS_PRESETS` |
+| `DELETE_FILE_ON_TRASHCAN` | `false` | 手动删除任务记录时是否连带删除任务目录（含已下载文件）；默认只删记录，文件保留 |
+| `CLEAR_COMPLETED_AFTER` | `0` | 已结束任务记录保留秒数；`0` = 不自动清理。自动清理只删记录，不删磁盘文件 |
 | `MAX_CONCURRENT_DOWNLOADS` | `3` | 同时下载的任务数，范围 1–10；非法或越界值自动回退/钳制，超出任务按创建顺序排队 |
 | `ACCESS_LOG_QUIET` | `1` | 置 `0` 恢复每条请求的 access log；默认静音成功的 `/api/tasks`、`/api/files` 轮询、`/api/events` SSE 与 `/api/formats` 健康检查 |
 | `LOG_FILE` | `/config/webui.log` | 运行日志文件路径；置 `none` 则只走 `docker logs` |
@@ -139,6 +146,34 @@ python -m unittest discover -s tests -v
 | `PUID` | `10001` | 容器内进程与挂载目录的 UID；设为宿主机用户（如 `1000`）可避免下载文件归属错位 |
 | `PGID` | `10001` | 容器内进程与挂载目录的 GID；通常与 `PUID` 一起设置 |
 | `WEBUI_ALLOWED_HOSTS` | 空 | 额外放行的 Host（逗号分隔，如自定义域名）；localhost、私网 IP、`host.docker.internal` 默认放行 |
+
+### 输出模板与路径约束
+
+`OUTPUT_TEMPLATE` 只能写任务目录内的**相对模板**。绝对路径或以 `..` 开头的组件会回退到
+默认模板并记一条 warning；模板展开后的最终路径还会经过一次 `realpath` 校验，任何试图
+写到任务目录之外（包括符号链接）的输出都会被拒绝。默认模板保持“标题 [id].扩展名”，
+因此一个任务一个目录、文件名稳定且不会因标题里的斜杠互相覆盖。
+
+### 全局 yt-dlp 选项与命名预设
+
+`YTDL_OPTIONS` / `YTDL_OPTIONS_PRESETS` 适合放站点通用的选项（如 `retries`、限速、
+`writesubtitles`），不必改代码。`YTDL_OPTIONS_FILE` 与 `YTDL_OPTIONS_PRESETS_FILE`
+可挂载到 `/config` 下，文件内容按同名键覆盖环境变量，便于把配置纳入版本管理。
+
+服务端会强制忽略会破坏内部实现的键（`outtmpl`、`paths`、`proxy`、`cookiefile`、
+`logger`、hooks、`extractor_args`、`format`、`merge_output_format`、`exec` 等），
+因此全局选项不能越权改写输出路径、代理或 Cookie。前端只能选择预设 id，不能提交任意
+选项；`POST /api/download` 的 `preset` 不存在时返回 400。
+
+### 结束任务保留策略
+
+`CLEAR_COMPLETED_AFTER` 大于 0 时，后台线程按该秒数定期清理**已结束**的任务记录
+（`finished` / `failed` / `cancelled`），不会碰正在下载或排队的任务。
+
+自动清理**只删记录、不删磁盘文件**：已完成的视频、失败日志、`.part` 残片都还在
+`DOWNLOAD_DIR` 里，需要空间时由用户手动删文件或设 `DELETE_FILE_ON_TRASHCAN=true`。
+手动删除任务或点“清理已结束”时，该开关决定是否连带 `rmtree` 任务目录；默认 `false`
+与 MeTube 一致，避免误删已下载的视频。
 
 对外端口默认 8080，可用 `PORT` 覆盖；容器内监听、健康检查与 compose 映射会一起跟随。
 

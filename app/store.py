@@ -19,8 +19,8 @@ from typing import Dict, List, Optional, Set
 
 # 落盘的字段：速度 / 剩余时间是瞬时值，重启后必然过时，刻意不存
 _COLUMNS = (
-    "id", "url", "format", "status", "progress",
-    "stage", "title", "filename", "error", "created",
+    "id", "url", "format", "preset", "status", "progress",
+    "stage", "title", "filename", "error", "created", "ended_at",
 )
 
 # SQLite 的“锁库”是暂时状态：别的连接可能正在提交，等一会儿通常能成功。
@@ -162,16 +162,34 @@ class TaskStore:
                         id TEXT PRIMARY KEY,
                         url TEXT NOT NULL,
                         format TEXT NOT NULL,
+                        preset TEXT,
                         status TEXT NOT NULL,
                         progress REAL NOT NULL DEFAULT 0,
                         stage TEXT,
                         title TEXT,
                         filename TEXT,
                         error TEXT,
-                        created REAL NOT NULL
+                        created REAL NOT NULL,
+                        ended_at REAL
                     )
                     """
                 )
+                # 兼容旧库：CREATE TABLE IF NOT EXISTS 不会给已有表补列。
+                existing = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
+                }
+                type_map = {
+                    "progress": "REAL",
+                    "created": "REAL",
+                    "ended_at": "REAL",
+                }
+                for column in _COLUMNS:
+                    if column not in existing:
+                        col_type = type_map.get(column, "TEXT")
+                        conn.execute(
+                            f"ALTER TABLE tasks ADD COLUMN {column} {col_type}"
+                        )
                 conn.commit()
             finally:
                 conn.close()

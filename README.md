@@ -53,6 +53,9 @@ nX.Y 分支，并保留 MP4 合并、MP3 转码、PUID/PGID、TZ 与 YouTube EJS
 - **多档输出格式**：默认「最佳格式」不转码；MP4 支持 4K 到 480p 与 H.264 兼容档；音频支持 MP3 三档码率与原始音频
 - **并发与续传**：默认 3 个任务并发（`MAX_CONCURRENT_DOWNLOADS` 可调，范围 1–10），排队任务显示前方数量；网络中断自动重试续传，失败后重新提交同一链接会接管上次的 `.part`
 - **任务持久化**：记录写入 SQLite，容器重启后仍在；任务库损坏自动隔离，路径不可写时降级为不持久化
+- **输出可控**：`OUTPUT_TEMPLATE` 支持任务目录内的命名模板与子目录，展开后的最终路径被强制限制在任务目录内
+- **全局选项与预设**：`YTDL_OPTIONS` / `YTDL_OPTIONS_PRESETS` 可为所有任务加通用参数，前端只选预设 id，不能注入任意 yt-dlp 选项
+- **结束任务保留策略**：`CLEAR_COMPLETED_AFTER` 定期清理结束记录（只删记录不删文件），`DELETE_FILE_ON_TRASHCAN` 控制手动删除时是否连带删任务目录
 - **国内网络友好**：代理一键测试、`socks5h` 处理、内置 deno + `yt-dlp-ejs` 解 YouTube JS 挑战
 - **PO Token sidecar**：compose 内置 `bgutil-provider`，补 YouTube 高画质/风控场景的 PO Token；Cookie 状态会提示过期与即将过期
 - **失败可诊断**：失败日志脱敏落盘，最后 30 行同步到 `docker logs`，界面显示关键错误行，并提供日志末尾与可复制的复现命令

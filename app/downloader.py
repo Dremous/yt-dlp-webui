@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.parse
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional
 
 import yt_dlp
@@ -26,6 +26,11 @@ import yt_dlp
 from .cookie_meta import parse_cookie_metadata
 from .store import TaskStore
 from .tasklog import TaskLogger, read_log_tail, redact
+from .ytdl_options import (
+    load_ytdl_options,
+    load_ytdl_presets,
+    merge_ytdl_options,
+)
 
 log = logging.getLogger(__name__)
 
@@ -206,6 +211,36 @@ LOG_TAIL_LINES = 30
 # 已结束的任务状态：只有这些状态允许从列表删除，进行中的必须先取消
 ENDED_STATES = ("finished", "failed", "cancelled")
 
+# 结束任务保留策略默认值：
+# - 不自动清理记录（CLEAR_COMPLETED_AFTER=0）
+# - 手动删除记录时不删磁盘文件（DELETE_FILE_ON_TRASHCAN=false）
+DEFAULT_CLEAR_COMPLETED_AFTER = 0
+DEFAULT_DELETE_FILE_ON_TRASHCAN = False
+
+
+def _resolve_clear_after(value: Optional[int] = None) -> int:
+    """解析结束任务保留秒数；非整数或负数按 0（不自动清理）处理。"""
+    raw = value if value is not None else os.environ.get("CLEAR_COMPLETED_AFTER", "")
+    if raw in (None, ""):
+        return DEFAULT_CLEAR_COMPLETED_AFTER
+    try:
+        seconds = int(float(raw))
+    except (TypeError, ValueError):
+        log.warning("CLEAR_COMPLETED_AFTER=%r 不是整数，使用默认 0", raw)
+        return DEFAULT_CLEAR_COMPLETED_AFTER
+    if seconds < 0:
+        log.warning("CLEAR_COMPLETED_AFTER=%r 不能为负数，使用默认 0", raw)
+        return DEFAULT_CLEAR_COMPLETED_AFTER
+    return seconds
+
+
+def _resolve_delete_file_on_trashcan(value: Optional[bool] = None) -> bool:
+    """解析删除任务时是否连带删除任务目录；只接受常见 true 值。"""
+    if value is not None:
+        return bool(value)
+    raw = os.environ.get("DELETE_FILE_ON_TRASHCAN", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
 # 重启后给中断任务的说明：.part 还在，点重试即可续传
 RESTART_ERROR = "服务重启导致任务中断，点「重试」可继续（已下载的部分会尽量续传）"
 
@@ -275,13 +310,78 @@ class DownloadCancelled(Exception):
     pass
 
 
+# 任务目录内的默认文件名。任务目录本身仍是隔离边界，模板只控制目录内布局；
+# 用户可通过 OUTPUT_TEMPLATE 改成 `%(uploader)s/%(title)s.%(ext)s` 等。
+DEFAULT_OUTPUT_TEMPLATE = "%(title).100B [%(id)s].%(ext)s"
+
+
+class OutputPathError(Exception):
+    """yt-dlp 解析出的输出路径越出任务目录时抛出。"""
+
+
+def _resolve_output_template(value: Optional[str] = None) -> str:
+    """读取输出模板；空值/绝对路径/显式 `..` 组件一律回退默认。
+
+    模板展开后的 `..` 无法在字符串阶段预判（`%(title)s` 可能来自站点元数据），
+    运行时的 ConfinedYoutubeDL 会再按 realpath 检查一次。
+    """
+    raw = value if value is not None else os.environ.get("OUTPUT_TEMPLATE", "")
+    raw = (raw or "").strip()
+    if not raw:
+        return DEFAULT_OUTPUT_TEMPLATE
+    if os.path.isabs(raw) or ".." in PurePosixPath(raw).parts:
+        log.warning("OUTPUT_TEMPLATE=%r 不允许绝对路径或 .. 组件，使用默认模板", raw)
+        return DEFAULT_OUTPUT_TEMPLATE
+    return raw
+
+
+def _is_within_directory(base: Path, target: Path) -> bool:
+    """target 是否在 base 内（含 base 本身），用 commonpath 避免前缀误判。"""
+    try:
+        real_base = os.path.realpath(str(base))
+        real_target = os.path.realpath(str(target))
+        return os.path.commonpath([real_base, real_target]) == real_base
+    except (OSError, ValueError):
+        return False
+
+
+def _validate_output_path(filename: str, allowed_root: Path) -> str:
+    """校验 yt-dlp 即将写入的路径；`-` 表示 stdout，不按文件路径处理。"""
+    if not filename or filename == "-":
+        return filename
+    if not _is_within_directory(allowed_root, Path(filename)):
+        raise OutputPathError(
+            f"拒绝写入任务目录之外：{filename}"
+        )
+    return filename
+
+
+def _make_confined_ydl_class(allowed_root: Path, base_cls=None):
+    """生成一个在 prepare_filename 阶段校验输出路径的 YoutubeDL 子类。
+
+    所有主文件、字幕、缩略图、章节文件都会经过 prepare_filename，因此只在这一处
+    校验即可覆盖模板展开后的路径；不能只检查 OUTPUT_TEMPLATE 字符串，因为
+    `%(title)s` 等站点元数据在展开前看不到 `..`。
+    """
+    base = base_cls or yt_dlp.YoutubeDL
+
+    class ConfinedYoutubeDL(base):
+        def prepare_filename(self, *args, **kwargs):
+            filename = super().prepare_filename(*args, **kwargs)
+            return _validate_output_path(filename, allowed_root)
+
+    return ConfinedYoutubeDL
+
+
 class DownloadTask:
     """单个下载任务的状态。"""
 
-    def __init__(self, task_id: str, url: str, fmt: str):
+    def __init__(self, task_id: str, url: str, fmt: str,
+                 preset: Optional[str] = None):
         self.id = task_id
         self.url = url
         self.format = fmt
+        self.preset = preset
         self.status = "queued"          # queued / downloading / finished / failed / cancelled
         self.progress: float = 0.0      # 0 ~ 100
         self.speed: Optional[str] = None
@@ -291,6 +391,8 @@ class DownloadTask:
         self.filename: Optional[str] = None  # 相对下载目录的路径（含任务子目录前缀）
         self.error: Optional[str] = None
         self.created: float = time.time()
+        # 结束时间：用于 CLEAR_COMPLETED_AFTER 自动回收记录；运行中为 None。
+        self.ended_at: Optional[float] = None
         # 多流任务（视频轨 + 音频轨）的运行时进度；只用于展示，不写入 SQLite。
         # kind: video / audio / combined；combined 表示站点只给了一条合流。
         self.streams: Dict[str, dict] = {}
@@ -307,6 +409,7 @@ class DownloadTask:
             "id": self.id,
             "url": self.url,
             "format": self.format,
+            "preset": self.preset,
             "status": self.status,
             "progress": round(self.progress, 1),
             "stage": self.stage,
@@ -316,6 +419,7 @@ class DownloadTask:
             "filename": self.filename,
             "error": self.error,
             "created": self.created,
+            "ended_at": self.ended_at,
             "current_stream": self.current_stream,
             # 排队位置由 DownloadManager.snapshot 按当前队列实时计算；
             # 单独放在任务对象上只会过期，这里保留字段是为了 API 形状稳定。
@@ -338,14 +442,23 @@ class DownloadManager:
     store：可选。任务记录的持久化后端（见 app/store.py）。传入时启动即恢复历史任务。
     pot_provider_url：可选。bgutil PO Token HTTP provider 的地址；配置后交给
     yt-dlp 的 youtubepot-bgutilhttp provider，用于缓解 YouTube 的 bot 校验/403。
+    output_template：可选。任务目录内的输出模板；默认保持 `标题 [id].ext`。
     """
 
     def __init__(self, download_dir: Path, cookie_file: Optional[str] = None,
                  proxy_file: Optional[str] = None, store: Optional[TaskStore] = None,
                  pot_provider_url: Optional[str] = None,
-                 max_concurrent: Optional[int] = None):
+                 max_concurrent: Optional[int] = None,
+                 output_template: Optional[str] = None,
+                 clear_completed_after: Optional[int] = None,
+                 delete_file_on_trashcan: Optional[bool] = None):
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
+        self.output_template = _resolve_output_template(output_template)
+        self.clear_completed_after = _resolve_clear_after(clear_completed_after)
+        self.delete_file_on_trashcan = _resolve_delete_file_on_trashcan(
+            delete_file_on_trashcan
+        )
         self.cookie_file = Path(cookie_file) if cookie_file else None
         self.proxy_file = Path(proxy_file) if proxy_file else None
         # 空字符串表示不启用 provider；去掉尾部斜杠，避免拼出 //get_pot。
@@ -364,6 +477,11 @@ class DownloadManager:
         self._load_proxy()
         if self._store is not None:
             self._restore_tasks()
+        # 只清理已经结束的记录，不动磁盘文件；关闭（0）时不启动线程。
+        if self.clear_completed_after > 0:
+            threading.Thread(
+                target=self._retention_loop, name="task-retention", daemon=True
+            ).start()
 
     # ------------------------------------------------------------------
     # 实时事件（SSE）
@@ -536,8 +654,11 @@ class DownloadManager:
     # ------------------------------------------------------------------
     # 对外接口
     # ------------------------------------------------------------------
-    def submit(self, url: str, fmt: str) -> DownloadTask:
-        task = DownloadTask(uuid.uuid4().hex[:8], url, fmt)
+    def submit(self, url: str, fmt: str, preset: Optional[str] = None) -> DownloadTask:
+        if preset:
+            if preset not in load_ytdl_presets():
+                raise ValueError("附加选项不存在")
+        task = DownloadTask(uuid.uuid4().hex[:8], url, fmt, preset=preset)
         with self._lock:
             self._trim_tasks()
             self.tasks[task.id] = task
@@ -595,6 +716,10 @@ class DownloadManager:
         """
         opts = FORMATS.get(task.format, {}).get("options", {})
         args = ["yt-dlp", "-v", "--no-playlist"]
+        args.extend([
+            "-o",
+            shlex.quote(str(self.download_dir / task.id / self.output_template)),
+        ])
         fmt = opts.get("format")
         if fmt:
             args.extend(["-f", shlex.quote(str(fmt))])
@@ -640,6 +765,7 @@ class DownloadManager:
             "log": log_text,
             "log_available": bool(log_text),
             "log_truncated": truncated,
+            "preset": task.preset,
             "reproduce_command": self.reproduce_command(task),
         }
 
@@ -672,6 +798,7 @@ class DownloadManager:
             task.stage = None
             task.speed = None
             task.eta = None
+            task.ended_at = time.time()
         self.persist(task)
         self._notify()
         return task
@@ -736,7 +863,10 @@ class DownloadManager:
 
         restored = []
         for row in rows:
-            task = DownloadTask(row["id"], row["url"], row["format"])
+            task = DownloadTask(
+                row["id"], row["url"], row["format"],
+                preset=row["preset"] if "preset" in row.keys() else None,
+            )
             task.status = row["status"]
             task.progress = float(row["progress"] or 0.0)
             task.stage = row["stage"]
@@ -744,6 +874,10 @@ class DownloadManager:
             task.filename = row["filename"]
             task.error = row["error"]
             task.created = float(row["created"] or time.time())
+            task.ended_at = (
+                float(row["ended_at"]) if "ended_at" in row.keys() and row["ended_at"]
+                else None
+            )
             task._persisted_progress = task.progress
             if task.status in ("queued", "downloading"):
                 task.status = "failed"
@@ -764,6 +898,47 @@ class DownloadManager:
                 self.tasks[task.id] = task
 
     # ------------------------------------------------------------------
+    # 结束任务保留策略
+    # ------------------------------------------------------------------
+    def _retention_loop(self) -> None:
+        """后台按 CLEAR_COMPLETED_AFTER 定期清理结束记录；只删记录，不删文件。"""
+        interval = max(5, min(60, self.clear_completed_after // 4 or 1))
+        while True:
+            time.sleep(interval)
+            try:
+                self.cleanup_expired()
+            except Exception:  # 清理失败不能影响下载线程
+                log.exception("自动清理结束任务记录失败")
+
+    def cleanup_expired(self, now: Optional[float] = None,
+                        seconds: Optional[int] = None) -> int:
+        """删除超过保留期的结束任务记录，返回删除数量；磁盘文件保留。"""
+        retention = self.clear_completed_after if seconds is None else seconds
+        if retention <= 0:
+            return 0
+        current = time.time() if now is None else now
+        threshold = current - retention
+        with self._lock:
+            expired = [
+                task_id for task_id, task in self.tasks.items()
+                if task.status in ENDED_STATES
+                and (task.ended_at or task.created) <= threshold
+            ]
+
+        removed = 0
+        for task_id in expired:
+            try:
+                # 自动回收只删记录：已下载视频和失败日志都保留，交给用户手动处理。
+                self.remove_task(task_id, delete_files=False)
+                removed += 1
+            except KeyError:
+                continue
+            except ValueError as exc:
+                log.warning("自动清理任务 %s 失败：%s", task_id, exc)
+                break
+        return removed
+
+    # ------------------------------------------------------------------
     # 任务删除（只处理已结束的任务，避免与后台线程争抢同一目录）
     # ------------------------------------------------------------------
     def _delete_record(self, task_id: str) -> bool:
@@ -777,12 +952,12 @@ class DownloadManager:
             return True
         return self._store.delete(task_id)
 
-    def remove_task(self, task_id: str) -> dict:
+    def remove_task(self, task_id: str,
+                    delete_files: Optional[bool] = None) -> dict:
         """删除一个已结束的任务记录，返回 {"id", "removed_files"}。
 
-        磁盘策略（与界面上的确认文案一致）：
-        - failed / cancelled：目录里只有 .part、.log 等残留，连目录一起删
-        - finished：视频文件还有用，只删记录、保留目录
+        delete_files 为 None 时使用 DELETE_FILE_ON_TRASHCAN 策略；默认 false，
+        只删记录、保留任务目录。自动回收固定传 false，避免误删视频。
 
         任务不存在抛 KeyError；仍在排队/下载中抛 ValueError，调用方应提示先取消。
         """
@@ -812,13 +987,14 @@ class DownloadManager:
         # 两边可能同时动这个目录。rmtree 都带 ignore_errors 所以不会抛。
         # 与失败日志落盘的竞态由 _report_failure 兜底：它在落盘前后各查一次
         # 任务是否还在，必要时把刚写回的目录再删掉。
-        discard = task.status in ("failed", "cancelled")
+        discard = (self.delete_file_on_trashcan
+                   if delete_files is None else bool(delete_files))
         if discard:
             shutil.rmtree(self.download_dir / task_id, ignore_errors=True)
         self._notify()
         return {"id": task_id, "removed_files": discard}
 
-    def remove_finished(self) -> int:
+    def remove_finished(self, delete_files: Optional[bool] = None) -> int:
         """清理所有已结束的任务记录，返回删除数量；进行中的任务不受影响。"""
         with self._lock:
             ended = [
@@ -845,8 +1021,10 @@ class DownloadManager:
             with self._lock:
                 self._deleting.difference_update(tid for tid, _ in ended)
 
-        for tid, status in removed:
-            if status in ("failed", "cancelled"):
+        discard = (self.delete_file_on_trashcan
+                   if delete_files is None else bool(delete_files))
+        if discard:
+            for tid, _status in removed:
                 shutil.rmtree(self.download_dir / tid, ignore_errors=True)
         self._notify()
         return len(removed)
@@ -890,6 +1068,7 @@ class DownloadManager:
             task.filename = filename
             task.status = "finished"
             task.progress = 100.0
+            task.ended_at = time.time()
             task.stage = None
             task.speed = None
             task.eta = None
@@ -910,6 +1089,7 @@ class DownloadManager:
             task.progress = 0.0
             task.current_stream = None
             task.error = error
+            task.ended_at = time.time()
         self.persist(task)
         self._notify()
         return True
@@ -925,6 +1105,7 @@ class DownloadManager:
             task.eta = None
             task.progress = 0.0
             task.current_stream = None
+            task.ended_at = time.time()
         self.persist(task)
         shutil.rmtree(task_dir, ignore_errors=True)
         self._notify()
@@ -958,7 +1139,12 @@ class DownloadManager:
             if adopted:
                 task_logger.info(f"[webui] 接管上次未完成的分片：{adopted}，从断点续传")
             opts = {
-                "outtmpl": str(task_dir / "%(title).100B [%(id)s].%(ext)s"),
+                # 任务目录仍是隔离边界；OUTPUT_TEMPLATE 只控制目录内布局。
+                # 绝对路径由 outtmpl 的 task_dir 前缀负责，模板本身禁止绝对路径。
+                "outtmpl": str(task_dir / self.output_template),
+                # 把临时文件也放回任务目录，避免默认落在进程 cwd 或下载根目录，
+                # 既方便失败清理，也不会和别的任务抢临时文件名。
+                "paths": {"home": str(task_dir), "temp": str(task_dir)},
                 "noplaylist": True,          # 只下载单个视频，不展开播放列表
                 "noprogress": True,
                 # 网络容错：Python API 里 retries 缺省为 0（CLI 的默认 10 是命令行层给的），
@@ -987,8 +1173,26 @@ class DownloadManager:
                 "progress_hooks": [lambda d: self._hook(d, task)],
                 # 后期阶段（转码/合并）也会回调，保证取消在 postprocessing 也能生效
                 "postprocessor_hooks": [lambda d: self._hook(d, task)],
-                **FORMATS[task.format]["options"],
             }
+
+            # 全局选项是运维者配置，先合并；命名预设是本次任务额外选择的，
+            # 再叠加一次。两者都不能覆盖固定选项里的内部键。
+            opts = merge_ytdl_options(opts, load_ytdl_options())
+            if task.preset:
+                presets = load_ytdl_presets()
+                preset = presets.get(task.preset)
+                if preset is None:
+                    raise ValueError(f"附加选项不存在：{task.preset}")
+                opts = merge_ytdl_options(opts, preset["options"])
+
+            # 格式预设最后应用：它的 format / merge_output_format 必须选中，
+            # postprocessors（如 FFmpegExtractAudio）追加到已有列表末尾。
+            specific = FORMATS[task.format]["options"]
+            for key, value in specific.items():
+                if key == "postprocessors":
+                    opts.setdefault("postprocessors", []).extend(value)
+                else:
+                    opts[key] = value
 
             # 若已导入 Cookie，则附加 cookiefile（用于登录站点/绕过限制）
             if self.cookie_ready():
@@ -1006,7 +1210,8 @@ class DownloadManager:
             if proxy:
                 opts["proxy"] = proxy
 
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl_class = _make_confined_ydl_class(task_dir)
+            with ydl_class(opts) as ydl:
                 info = ydl.extract_info(task.url, download=True)
             title = (info or {}).get("title")
             filename = self._task_output(task_dir)
@@ -1320,15 +1525,21 @@ class DownloadManager:
     # 产物定位 & 任务清理
     # ------------------------------------------------------------------
     def _task_output(self, task_dir: Path) -> Optional[str]:
-        """返回任务子目录中最新的成品文件（排除临时/中间文件），相对下载目录的路径。"""
+        """返回任务子目录中最新的成品文件（排除临时/中间文件），相对下载目录的路径。
+
+        输出模板允许嵌套目录（如 `%(uploader)s/%(title)s.%(ext)s`），所以必须
+        递归扫描；同时拒绝指向任务目录外的符号链接，保持与写入侧相同的边界。
+        """
         try:
-            entries = list(task_dir.iterdir())
+            entries = list(task_dir.rglob("*"))
         except OSError:
             return None  # 目录被并发删除时按没有成品处理
         found = []
         for p in entries:
             try:
                 if not p.is_file() or is_temp_name(p.name):
+                    continue
+                if not _is_within_directory(task_dir, p):
                     continue
                 found.append((p, p.stat().st_mtime))
             except OSError:

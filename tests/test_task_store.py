@@ -51,6 +51,41 @@ class TaskStoreTest(unittest.TestCase):
         self.assertEqual(row["title"], "标题")
         self.assertEqual(row["filename"], "t1/v.mp4")
 
+    def test_old_schema_is_migrated_for_preset_and_ended_at(self):
+        """旧库只有原字段；升级后应自动补列，旧记录仍能读出。"""
+        conn = sqlite3.connect(self.db)
+        conn.execute(
+            """
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                format TEXT NOT NULL,
+                status TEXT NOT NULL,
+                progress REAL NOT NULL DEFAULT 0,
+                stage TEXT,
+                title TEXT,
+                filename TEXT,
+                error TEXT,
+                created REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO tasks (id, url, format, status, progress, created) "
+            "VALUES ('old', 'https://example.com/v', 'best', 'failed', 0, 1.0)"
+        )
+        conn.commit()
+        conn.close()
+
+        store = TaskStore(self.db)
+        rows = store.load()
+
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["preset"])
+        self.assertIsNone(rows[0]["ended_at"])
+        store.save(_task("new"))
+        self.assertEqual(TaskStore(self.db).load()[-1]["id"], "new")
+
     def test_corrupt_db_is_quarantined_and_rebuilt(self):
         # 断电/磁盘写满后 SQLite 文件可能损坏；它不该让整个 WebUI 起不来
         self.db.write_bytes(b"this is not a sqlite database")
