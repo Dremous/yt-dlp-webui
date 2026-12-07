@@ -42,6 +42,7 @@ from .downloader import (
     DEFAULT_FORMAT,
     FORMATS,
     DownloadManager,
+    QueueFullError,
     is_temp_name,
     normalize_proxy,
 )
@@ -143,6 +144,8 @@ def start_download(req: DownloadRequest):
         raise HTTPException(status_code=400, detail=f"不支持的格式：{req.format}")
     try:
         task = manager.submit(url, req.format, preset=req.preset)
+    except QueueFullError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"task_id": task.id}
@@ -294,9 +297,16 @@ def list_files():
 
 
 def _resolve_in_downloads(filename: str) -> Path:
-    """把用户提供的相对路径解析到下载目录内，杜绝路径穿越。"""
+    """把用户提供的相对路径解析到下载目录内，杜绝路径穿越。
+
+    filename 里的 NUL 会让 os.path.realpath 抛 ValueError（而不是 OSError），
+    必须一起拦住，否则会变成 500；对客户端来说这只是不存在的文件。
+    """
     root = DOWNLOAD_DIR.resolve()
-    path = (DOWNLOAD_DIR / filename).resolve()
+    try:
+        path = (DOWNLOAD_DIR / filename).resolve()
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404, detail="文件不存在") from None
     if not path.is_relative_to(root):
         raise HTTPException(status_code=404, detail="文件不存在")
     return path

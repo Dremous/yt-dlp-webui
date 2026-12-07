@@ -490,3 +490,33 @@ class MainRoutesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueueCapacityRoutesTest(unittest.TestCase):
+    """队列满与非法文件名的 HTTP 语义。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(
+            main.app, raise_server_exceptions=False,
+            headers={"X-WebUI-Request": "1"},
+        )
+
+    def test_download_returns_429_when_queue_full(self):
+        with mock.patch.object(main.manager, "_trim_tasks", return_value=False):
+            response = self.client.post(
+                "/api/download",
+                json={"url": "https://example.com/v", "format": "best"},
+            )
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("队列已满", response.json()["detail"])
+
+    def test_files_null_byte_returns_404(self):
+        # 回归：%00 曾让 Path.resolve() 抛 ValueError，接口变成 500
+        response = self.client.get("/files/nope.mp4%00.jpg")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["detail"], "文件不存在")
+
+    def test_delete_null_byte_returns_404(self):
+        response = self.client.delete("/api/files/nope.mp4%00.jpg")
+        self.assertEqual(response.status_code, 404)

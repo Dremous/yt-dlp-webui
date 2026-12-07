@@ -137,7 +137,7 @@ FORMATS: Dict[str, dict] = {
 # 资源上限（防止无限增长 / 无节制并发）
 MAX_CONCURRENT_DEFAULT = 3  # 默认最大并发下载数；YouTube 对同 IP 的并发很敏感
 MAX_CONCURRENT_LIMIT = 10   # 防止误配成几十个任务同时抢代理/带宽
-MAX_TASKS = 50              # 内存中保留的最大任务记录数（正常手工下载几乎不会触顶，仅防脚本刷任务）
+MAX_TASKS = 50              # 内存中保留的最大任务记录数（防脚本刷任务；满了拒绝新任务而不是取消排队中的）
 
 
 def _resolve_max_concurrent(value: Optional[int] = None) -> int:
@@ -305,7 +305,13 @@ def mask_proxy_url(url: str) -> tuple[str, bool]:
 
 
 class DownloadCancelled(Exception):
-    """下载被用户主动取消（或排队超限被清理）时抛出的内部信号。"""
+    """下载被用户主动取消时抛出的内部信号。"""
+
+    pass
+
+
+class QueueFullError(Exception):
+    """任务记录已达上限，且没有可回收的已结束记录。"""
 
     pass
 
@@ -660,7 +666,10 @@ class DownloadManager:
                 raise ValueError("附加选项不存在")
         task = DownloadTask(uuid.uuid4().hex[:8], url, fmt, preset=preset)
         with self._lock:
-            self._trim_tasks()
+            if not self._trim_tasks():
+                raise QueueFullError(
+                    f"任务队列已满（上限 {MAX_TASKS} 条），请先清理已结束任务"
+                )
             self.tasks[task.id] = task
         self.persist(task)
         threading.Thread(target=self._run, args=(task,), daemon=True).start()
@@ -1549,14 +1558,18 @@ class DownloadManager:
         newest = max(found, key=lambda item: item[1])[0]
         return newest.relative_to(self.download_dir).as_posix()
 
-    def _trim_tasks(self) -> None:
-        """任务数超上限时清理：先清已完成/失败/已取消，仍超再取消并清最老的排队任务。
+    def _trim_tasks(self) -> bool:
+        """任务数超上限时清理已结束记录；返回是否还有空位。
+
+        只清理 finished / failed / cancelled 的记录，不会为了腾位置取消排队任务：
+        静默取消会让用户在批量粘贴后丢失任务，且无从感知。队列满时由 submit
+        抛 QueueFullError，接口返回 429，让用户先清理或等任务结束。
 
         注意：这里只删任务记录，**不回收磁盘**——自动裁剪是背压手段，不是清理动作。
         失败/取消任务残留的 .part 与日志要靠界面上的「删除」或「清理已结束」回收。
         """
         if len(self.tasks) < MAX_TASKS:
-            return
+            return True
         # 第一优先：清理已完成/失败/已取消的最老任务（cancelled 的线程已自查返回，删除安全）
         inactive = [
             (k, self.tasks[k].created)
@@ -1567,21 +1580,8 @@ class DownloadManager:
         for k, _ in inactive:
             # 先删库；失败就保留这条内存记录，否则 DB 行会在重启后复活。
             if not self._delete_record(k):
-                return
+                return False
             del self.tasks[k]
             if len(self.tasks) < MAX_TASKS:
-                return
-        # 仍超限：取消并清理最老的排队任务（线程 acquire 后自查返回，不产生孤儿下载）
-        queued = [
-            (k, self.tasks[k].created)
-            for k in self.tasks
-            if self.tasks[k].status == "queued"
-        ]
-        queued.sort(key=lambda x: x[1])
-        for k, _ in queued:
-            if not self._delete_record(k):
-                break
-            self.tasks[k].status = "cancelled"
-            del self.tasks[k]
-            if len(self.tasks) < MAX_TASKS:
-                break
+                return True
+        return False

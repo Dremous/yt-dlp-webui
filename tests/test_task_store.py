@@ -18,7 +18,12 @@ if "yt_dlp" not in sys.modules:
     _stub.YoutubeDL = object
     sys.modules["yt_dlp"] = _stub
 
-from app.downloader import MAX_TASKS, DownloadManager, DownloadTask
+from app.downloader import (
+    MAX_TASKS,
+    DownloadManager,
+    DownloadTask,
+    QueueFullError,
+)
 from app.store import TaskStore
 
 
@@ -167,6 +172,31 @@ class TaskStoreTest(unittest.TestCase):
         mgr = DownloadManager(Path(self._tmp.name) / "dl", store=TaskStore(self.db))
         self.assertEqual(mgr.count(), MAX_TASKS)
         self.assertIsNone(mgr.get("t0"))  # 最旧的被裁掉
+
+    def test_submit_rejects_when_queue_full(self):
+        """队列满时拒绝新任务，而不是悄悄取消排队中的任务。"""
+        mgr = DownloadManager(Path(self._tmp.name) / "dl", store=TaskStore(self.db))
+        with mgr._lock:
+            for i in range(MAX_TASKS):
+                mgr.tasks[f"q{i}"] = _task(f"q{i}", status="queued")
+        with mock.patch.object(mgr, "_run"):
+            with self.assertRaises(QueueFullError):
+                mgr.submit("https://example.com/v", "best")
+        self.assertEqual(mgr.count(), MAX_TASKS)
+        self.assertTrue(all(t.status == "queued" for t in mgr.tasks.values()))
+
+    def test_submit_trims_finished_task_and_accepts(self):
+        """有已结束记录时先回收空位，新任务正常入队。"""
+        mgr = DownloadManager(Path(self._tmp.name) / "dl", store=TaskStore(self.db))
+        with mgr._lock:
+            for i in range(MAX_TASKS - 1):
+                mgr.tasks[f"q{i}"] = _task(f"q{i}", status="queued")
+            mgr.tasks["done"] = _task("done", status="finished")
+        with mock.patch.object(mgr, "_run"):
+            task = mgr.submit("https://example.com/v", "best")
+        self.assertEqual(mgr.count(), MAX_TASKS)
+        self.assertIsNone(mgr.get("done"))
+        self.assertEqual(mgr.get(task.id).status, "queued")
 
     def test_remove_task_deletes_row(self):
         store = TaskStore(self.db)
