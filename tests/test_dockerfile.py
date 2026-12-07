@@ -133,6 +133,8 @@ class DockerfileConfigTest(unittest.TestCase):
         self.assertIn("-gpl-", content)
         self.assertIn("FFMPEG_BUILDS_REFRESH", content)
         self.assertIn("ffmpeg-n${FFMPEG_BUILDS_VERSION}", content)
+        self.assertIn("FFMPEG_BUILDS_ASSET_AMD64", content)
+        self.assertIn("FFMPEG_BUILDS_ASSET_ARM64", content)
         self.assertNotIn("mwader/static-ffmpeg", content)
         self.assertNotIn("FFMPEG_STATIC_IMAGE", content)
         # 不再有写死的 gzip SHA256，也不从 eugeneware 的 Release 下载；
@@ -206,6 +208,12 @@ class DockerfileConfigTest(unittest.TestCase):
         self.assertIn("steps.ffmpeg.outputs.version", content)
         self.assertIn(
             "FFMPEG_BUILDS_VERSION=${{ steps.ffmpeg.outputs.version }}", content
+        )
+        self.assertIn(
+            "FFMPEG_BUILDS_ASSET_AMD64=${{ steps.ffmpeg.outputs.asset_amd64 }}", content
+        )
+        self.assertIn(
+            "FFMPEG_BUILDS_ASSET_ARM64=${{ steps.ffmpeg.outputs.asset_arm64 }}", content
         )
         self.assertIn("FFMPEG_BUILDS_REFRESH=${{ github.run_id }}", content)
         self.assertNotIn("FALLBACK", content)

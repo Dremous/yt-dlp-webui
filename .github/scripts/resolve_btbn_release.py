@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""解析 BtbN latest release 中最高版本的 nX.Y GPL 资产并输出 build-arg。"""
+"""解析 BtbN latest release 中最高版本的 nX.Y GPL 资产并输出 build-arg。
+
+BtbN 的资产命名换过：老的是 `ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz`，
+2026-12 起变成 `ffmpeg-n8.1.4-4-g<hash>-linux64-gpl-8.1.tar.xz`。解析时两种都认，
+实际下载文件名由本脚本原样传给 Dockerfile，避免 CI 被上游改名打断。
+"""
 
 import json
 import os
@@ -10,7 +15,9 @@ from urllib.request import Request, urlopen
 
 API_URL = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
 STABLE_ASSET = re.compile(
-    r"^ffmpeg-n([0-9]+\.[0-9]+)-latest-linux64-gpl-\1\.tar\.xz$"
+    r"^ffmpeg-n(?P<version>\d+\.\d+(?:\.\d+)?)"
+    r"(?:-latest|-\d+-g[0-9a-f]+)?"
+    r"-linux(?P<arch>64|arm64)-gpl-(?P<branch>\d+\.\d+(?:\.\d+)?)\.tar\.xz$"
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -48,7 +55,13 @@ def resolve_release(
             "BtbN latest release 中没有 nX.Y 稳定 GPL 资产；拒绝发布旧版本"
         )
 
-    versions = set()
+    by_name = {
+        asset.get("name"): asset
+        for asset in assets
+        if isinstance(asset, dict) and isinstance(asset.get("name"), str)
+    }
+    candidates: dict[str, dict[str, str]] = {}
+    branches: dict[str, str] = {}
     for asset in assets:
         if not isinstance(asset, dict):
             continue
@@ -56,22 +69,25 @@ def resolve_release(
         if not isinstance(name, str):
             continue
         match = STABLE_ASSET.match(name)
-        if match:
-            versions.add(match.group(1))
-    if not versions:
+        if not match:
+            continue
+        arch = "amd64" if match.group("arch") == "64" else "arm64"
+        candidates.setdefault(match.group("version"), {})[arch] = name
+        branches[match.group("version")] = match.group("branch")
+    if not candidates:
         raise ResolutionError(
             "BtbN latest release 中没有 nX.Y 稳定 GPL 资产；拒绝发布旧版本"
         )
 
-    version = max(versions, key=_version_key)
-    by_name = {
-        asset.get("name"): asset
-        for asset in assets
-        if isinstance(asset, dict) and isinstance(asset.get("name"), str)
-    }
+    version = max(candidates, key=_version_key)
+    asset_names = candidates[version]
     digests = {}
-    for arch in ("linux64", "linuxarm64"):
-        name = f"ffmpeg-n{version}-latest-{arch}-gpl-{version}.tar.xz"
+    for arch, label in (("amd64", "linux64"), ("arm64", "linuxarm64")):
+        if arch not in asset_names:
+            raise ResolutionError(
+                f"BtbN 缺少资产 {label}（n{version}）；拒绝发布不完整的多架构镜像"
+            )
+        name = asset_names[arch]
         asset = by_name.get(name)
         if not asset:
             raise ResolutionError(
@@ -91,8 +107,11 @@ def resolve_release(
 
     return {
         "version": version,
-        "sha256_amd64": digests["linux64"],
-        "sha256_arm64": digests["linuxarm64"],
+        "branch": branches[version],
+        "asset_amd64": asset_names["amd64"],
+        "asset_arm64": asset_names["arm64"],
+        "sha256_amd64": digests["amd64"],
+        "sha256_arm64": digests["arm64"],
     }
 
 
@@ -110,6 +129,9 @@ def main() -> int:
 
     with open(output, "a", encoding="utf-8") as handle:
         handle.write(f"version={result['version']}\n")
+        handle.write(f"branch={result['branch']}\n")
+        handle.write(f"asset_amd64={result['asset_amd64']}\n")
+        handle.write(f"asset_arm64={result['asset_arm64']}\n")
         handle.write(f"sha256_amd64={result['sha256_amd64']}\n")
         handle.write(f"sha256_arm64={result['sha256_arm64']}\n")
     print(f"Resolved BtbN FFmpeg GPL stable branch: n{result['version']}")

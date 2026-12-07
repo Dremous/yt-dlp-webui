@@ -44,6 +44,9 @@ FROM denoland/deno:bin-${DENO_VERSION} AS deno-bin
 FROM debian:bookworm-slim AS ffmpeg-static
 ARG TARGETARCH
 ARG FFMPEG_BUILDS_VERSION=9.0
+ARG FFMPEG_BUILDS_BRANCH=9.0
+ARG FFMPEG_BUILDS_ASSET_AMD64=
+ARG FFMPEG_BUILDS_ASSET_ARM64=
 ARG FFMPEG_BUILDS_SHA256_AMD64=
 ARG FFMPEG_BUILDS_SHA256_ARM64=
 ARG FFMPEG_BUILDS_REFRESH=local
@@ -58,11 +61,11 @@ RUN apt-get update \
 RUN set -eux; \
     echo "BtbN GPL ffmpeg refresh: ${FFMPEG_BUILDS_REFRESH}"; \
     case "${TARGETARCH}" in \
-      amd64) ARCH=linux64; SHA256="${FFMPEG_BUILDS_SHA256_AMD64}" ;; \
-      arm64) ARCH=linuxarm64; SHA256="${FFMPEG_BUILDS_SHA256_ARM64}" ;; \
+      amd64) ARCH=linux64; SHA256="${FFMPEG_BUILDS_SHA256_AMD64}"; ASSET="${FFMPEG_BUILDS_ASSET_AMD64}" ;; \
+      arm64) ARCH=linuxarm64; SHA256="${FFMPEG_BUILDS_SHA256_ARM64}"; ASSET="${FFMPEG_BUILDS_ASSET_ARM64}" ;; \
       *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    ASSET="ffmpeg-n${FFMPEG_BUILDS_VERSION}-latest-${ARCH}-gpl-${FFMPEG_BUILDS_VERSION}.tar.xz"; \
+    if [ -z "${ASSET}" ]; then ASSET="ffmpeg-n${FFMPEG_BUILDS_VERSION}-latest-${ARCH}-gpl-${FFMPEG_BUILDS_VERSION}.tar.xz"; fi; \
     mkdir -p /opt/ffmpeg; \
     curl -fL --retry 3 --retry-delay 5 -o "/tmp/${ASSET}" \
       "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/${ASSET}"; \
@@ -79,7 +82,7 @@ RUN set -eux; \
     if [ -n "${COMMIT}" ]; then \
       SOURCE_URL="https://github.com/FFmpeg/FFmpeg/tree/${COMMIT}"; \
     else \
-      SOURCE_URL="https://github.com/FFmpeg/FFmpeg/tree/n${FFMPEG_BUILDS_VERSION}"; \
+      SOURCE_URL="https://github.com/FFmpeg/FFmpeg/tree/n${FFMPEG_BUILDS_BRANCH}"; \
     fi; \
     printf 'FFmpeg corresponding source: %s\nBtbN build scripts: https://github.com/BtbN/FFmpeg-Builds\n' \
       "${SOURCE_URL}" > /opt/ffmpeg/SOURCE.txt; \
