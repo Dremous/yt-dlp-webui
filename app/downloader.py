@@ -46,8 +46,9 @@ log = logging.getLogger(__name__)
 # - 先试 mp4 + m4a 的组合，再退化到任意编码，最后退化到单一流：某档分辨率只有 AV1/VP9
 #   时，前一条匹配不到也不会整单失败。
 # - merge_output_format=mp4 保证成品是 .mp4，而不是 ffmpeg 默认挑的 .mkv/.webm。
-# 音频预设统一 bestaudio + FFmpegExtractAudio，码率由 preferredquality 决定；
-# m4a 那档不转码，直接把原始音频流抽出来。
+# 音频预设统一 bestaudio + FFmpegExtractAudio：MP3 按 preferredquality 转码；
+# m4a 档把音频装进 m4a 容器——源是 AAC 时 ffmpeg 直接 copy（无损），Opus 等才转码，
+# 否则产物会沿用源的 .mp4/.webm 扩展名，与“M4A 音频”的档位名不符。
 def _mp3_options(quality: str) -> dict:
     """MP3 预设：只下音轨，再按指定码率转码。"""
     return {
@@ -64,7 +65,12 @@ def _mp3_options(quality: str) -> dict:
 
 def _video_options(max_height: Optional[int] = None,
                    prefer_avc: bool = False) -> dict:
-    """MP4 视频预设：按分辨率上限选流，并尽量凑成 mp4 + m4a。"""
+    """MP4 视频预设：按分辨率上限选流，并尽量凑成 mp4 + m4a。
+
+    分辨率上限是“优先目标”而不是硬约束：直链 / 自建站常常没有 height 元数据，
+    此时 `b[height<=N]` 会全部失配；链尾的 `/b` 兜底到站点最佳流，保证任务能完成。
+    代价是这类源可能高于所选档位——对 WebUI 来说，“能下”比“精确卡分辨率”更重要。
+    """
     if prefer_avc:
         # avc1 = H.264：老设备、剪辑软件、部分播放器只认它。YouTube 的 H.264 最高到 1080p
         chain = (
@@ -78,6 +84,7 @@ def _video_options(max_height: Optional[int] = None,
             f"bv{cap}[ext=mp4]+ba[ext=m4a]"
             f"/bv{cap}+ba"
             f"/b{cap}"
+            "/b"
         )
     return {"format": chain, "merge_output_format": "mp4"}
 
@@ -129,8 +136,17 @@ FORMATS: Dict[str, dict] = {
     "mp3_320": {"label": "MP3 音频（320kbps 高品质）", "options": _mp3_options("320")},
     "mp3_128": {"label": "MP3 音频（128kbps 省空间）", "options": _mp3_options("128")},
     "m4a": {
-        "label": "原始音频（不转码，m4a / opus）",
-        "options": {"format": "bestaudio[ext=m4a]/bestaudio/best"},
+        "label": "M4A 音频（AAC 直封，Opus 等转码）",
+        "options": {
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "m4a",
+                    "preferredquality": "192",
+                }
+            ],
+        },
     },
 }
 

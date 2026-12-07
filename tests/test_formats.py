@@ -105,10 +105,23 @@ class AudioPresetTest(unittest.TestCase):
                 quality = FORMATS[pid]["options"]["postprocessors"][0]["preferredquality"]
                 self.assertIn(quality, FORMATS[pid]["label"])
 
-    def test_m4a_preset_does_not_transcode(self):
+    def test_m4a_preset_extracts_to_m4a_container(self):
+        """产物必须是 .m4a；AAC 源由 ffmpeg copy，其他编码才转码。"""
         opts = FORMATS["m4a"]["options"]
-        self.assertNotIn("postprocessors", opts)
         self.assertTrue(opts["format"].startswith("bestaudio"))
+        pp = opts["postprocessors"][0]
+        self.assertEqual(pp["key"], "FFmpegExtractAudio")
+        self.assertEqual(pp["preferredcodec"], "m4a")
+
+    def test_height_presets_fall_back_to_best(self):
+        """直链没有 height 元数据时，限高链必须还能兜到 /b，不能整单失败。"""
+        for pid, height in (("mp4_2160", 2160), ("mp4_1440", 1440),
+                            ("mp4_1080", 1080), ("mp4_720", 720), ("mp4_480", 480)):
+            with self.subTest(preset=pid):
+                self.assertTrue(
+                    FORMATS[pid]["options"]["format"].endswith("/b"),
+                    FORMATS[pid]["options"]["format"],
+                )
 
     def test_only_audio_presets_are_audio_only(self):
         for pid, preset in FORMATS.items():
