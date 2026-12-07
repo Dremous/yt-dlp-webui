@@ -49,6 +49,9 @@ def resolve_release(
             "GitHub API 不可用，无法解析 BtbN latest release；拒绝发布旧版本"
         ) from exc
 
+    tag = payload.get("tag_name") if isinstance(payload, dict) else None
+    if not isinstance(tag, str) or not tag:
+        raise ResolutionError("BtbN latest release 缺少 tag_name，无法拼下载地址")
     assets = payload.get("assets") if isinstance(payload, dict) else None
     if not isinstance(assets, list):
         raise ResolutionError(
@@ -107,6 +110,7 @@ def resolve_release(
 
     return {
         "version": version,
+        "tag": tag,
         "branch": branches[version],
         "asset_amd64": asset_names["amd64"],
         "asset_arm64": asset_names["arm64"],
@@ -129,6 +133,7 @@ def main() -> int:
 
     with open(output, "a", encoding="utf-8") as handle:
         handle.write(f"version={result['version']}\n")
+        handle.write(f"tag={result['tag']}\n")
         handle.write(f"branch={result['branch']}\n")
         handle.write(f"asset_amd64={result['asset_amd64']}\n")
         handle.write(f"asset_arm64={result['asset_arm64']}\n")

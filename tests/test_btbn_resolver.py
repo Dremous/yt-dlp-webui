@@ -39,7 +39,7 @@ class _Response:
 
 class BtbnResolverTest(unittest.TestCase):
     def _resolve(self, assets):
-        payload = {"assets": assets}
+        payload = {"tag_name": "autobuild-test", "assets": assets}
         with mock.patch.object(resolve_btbn, "urlopen", return_value=_Response(payload)):
             return resolve_btbn.resolve_release()
 
@@ -49,6 +49,7 @@ class BtbnResolverTest(unittest.TestCase):
             _asset("ffmpeg-n9.1-12-g79619c55e3-linuxarm64-gpl-9.1.tar.xz"),
         ])
         self.assertEqual(result["version"], "9.1")
+        self.assertEqual(result["tag"], "autobuild-test")
         self.assertEqual(result["branch"], "9.1")
         self.assertEqual(
             result["asset_amd64"], "ffmpeg-n9.1-12-g79619c55e3-linux64-gpl-9.1.tar.xz"

@@ -51,6 +51,7 @@ class BtbNResolverBehaviorTest(unittest.TestCase):
         cls.module = load_resolver()
 
     def resolve(self, payload):
+        payload.setdefault("tag_name", "autobuild-test")
         with mock.patch.object(
             self.module, "urlopen", return_value=FakeResponse(payload)
         ):
@@ -107,6 +108,7 @@ class BtbNResolverBehaviorTest(unittest.TestCase):
                 stable_asset("9.0", "linuxarm64", "sha256:" + "e" * 64),
             ]
         }
+        payload["tag_name"] = "autobuild-test"
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "github-output"
             with mock.patch.object(

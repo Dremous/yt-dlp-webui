@@ -44,6 +44,7 @@ FROM denoland/deno:bin-${DENO_VERSION} AS deno-bin
 FROM debian:bookworm-slim AS ffmpeg-static
 ARG TARGETARCH
 ARG FFMPEG_BUILDS_VERSION=9.0
+ARG FFMPEG_BUILDS_TAG=latest
 ARG FFMPEG_BUILDS_BRANCH=9.0
 ARG FFMPEG_BUILDS_ASSET_AMD64=
 ARG FFMPEG_BUILDS_ASSET_ARM64=
@@ -68,7 +69,7 @@ RUN set -eux; \
     if [ -z "${ASSET}" ]; then ASSET="ffmpeg-n${FFMPEG_BUILDS_VERSION}-latest-${ARCH}-gpl-${FFMPEG_BUILDS_VERSION}.tar.xz"; fi; \
     mkdir -p /opt/ffmpeg; \
     curl -fL --retry 3 --retry-delay 5 -o "/tmp/${ASSET}" \
-      "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/${ASSET}"; \
+      "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BUILDS_TAG}/${ASSET}"; \
     if [ -n "${SHA256}" ]; then \
       echo "${SHA256}  /tmp/${ASSET}" | sha256sum -c -; \
     else \
