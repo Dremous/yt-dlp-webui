@@ -11,6 +11,7 @@ import os
 import re
 import sys
 from typing import Optional
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 API_URL = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
@@ -70,7 +71,7 @@ def resolve_release(
         name = asset.get("name")
         if not isinstance(name, str):
             continue
-        match = STABLE_ASSET.match(name)
+        match = STABLE_ASSET.fullmatch(name)
         if not match:
             continue
         arch = "amd64" if match.group("arch") == "64" else "arm64"
@@ -96,7 +97,8 @@ def resolve_release(
         info = asset_names[arch]
         name = info["name"]
         url = info["url"]
-        if not url.startswith("https://"):
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.netloc:
             raise ResolutionError(
                 f"BtbN 资产缺少 browser_download_url，无法安全下载（{name}）"
             )

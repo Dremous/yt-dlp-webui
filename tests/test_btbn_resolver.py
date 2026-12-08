@@ -16,12 +16,14 @@ _SPEC.loader.exec_module(resolve_btbn)
 _SHA = "a" * 64
 
 
-def _asset(name, digest=True, url=True):
+def _asset(name, digest=True, url=True, url_override=None):
     item = {"name": name}
     if digest:
         item["digest"] = f"sha256:{_SHA}"
     if url:
-        item["browser_download_url"] = f"https://github.com/example/releases/download/v1/{name}"
+        item["browser_download_url"] = url_override or (
+            f"https://github.com/example/releases/download/v1/{name}"
+        )
     return item
 
 
@@ -83,6 +85,22 @@ class BtbnResolverTest(unittest.TestCase):
             self._resolve([
                 _asset("ffmpeg-master-latest-linux64-gpl.tar.xz"),
                 _asset("ffmpeg-master-latest-linuxarm64-gpl.tar.xz"),
+            ])
+
+    def test_trailing_newline_name_is_rejected(self):
+        """`$` 会匹配结尾换行；资产名必须整串匹配，否则会被当成合法资产。"""
+        with self.assertRaises(resolve_btbn.ResolutionError):
+            self._resolve([
+                _asset("ffmpeg-n9.1-12-gabc1234-linux64-gpl-9.1.tar.xz\n"),
+                _asset("ffmpeg-n9.1-12-gabc1234-linuxarm64-gpl-9.1.tar.xz"),
+            ])
+
+    def test_url_with_empty_host_is_rejected(self):
+        with self.assertRaises(resolve_btbn.ResolutionError):
+            self._resolve([
+                _asset("ffmpeg-n9.1-12-gabc1234-linux64-gpl-9.1.tar.xz",
+                       url_override="https://"),
+                _asset("ffmpeg-n9.1-12-gabc1234-linuxarm64-gpl-9.1.tar.xz"),
             ])
 
     def test_missing_download_url_is_rejected(self):
