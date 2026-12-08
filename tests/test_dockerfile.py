@@ -127,15 +127,15 @@ class DockerfileConfigTest(unittest.TestCase):
         # 这里只取稳定分支的 GPL 构建，不能让 latest 变成 master 快照。
         self.assertIn("ARG FFMPEG_BUILDS_VERSION=9.0", content)
         self.assertIn("FROM debian:bookworm-slim AS ffmpeg-static", content)
-        self.assertIn("BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BUILDS_TAG}", content)
+        self.assertIn('curl -fL --retry 3 --retry-delay 5 -o "/tmp/${ASSET}" "${URL}"', content)
         self.assertIn("ARG FFMPEG_BUILDS_TAG=latest", content)
         self.assertIn("linux64", content)
         self.assertIn("linuxarm64", content)
         self.assertIn("-gpl-", content)
         self.assertIn("FFMPEG_BUILDS_REFRESH", content)
         self.assertIn("ffmpeg-n${FFMPEG_BUILDS_VERSION}", content)
-        self.assertIn("FFMPEG_BUILDS_ASSET_AMD64", content)
-        self.assertIn("FFMPEG_BUILDS_ASSET_ARM64", content)
+        self.assertIn("FFMPEG_BUILDS_URL_AMD64", content)
+        self.assertIn("FFMPEG_BUILDS_URL_ARM64", content)
         self.assertNotIn("mwader/static-ffmpeg", content)
         self.assertNotIn("FFMPEG_STATIC_IMAGE", content)
         # 不再有写死的 gzip SHA256，也不从 eugeneware 的 Release 下载；
@@ -214,10 +214,10 @@ class DockerfileConfigTest(unittest.TestCase):
             "FFMPEG_BUILDS_TAG=${{ steps.ffmpeg.outputs.tag }}", content
         )
         self.assertIn(
-            "FFMPEG_BUILDS_ASSET_AMD64=${{ steps.ffmpeg.outputs.asset_amd64 }}", content
+            "FFMPEG_BUILDS_URL_AMD64=${{ steps.ffmpeg.outputs.url_amd64 }}", content
         )
         self.assertIn(
-            "FFMPEG_BUILDS_ASSET_ARM64=${{ steps.ffmpeg.outputs.asset_arm64 }}", content
+            "FFMPEG_BUILDS_URL_ARM64=${{ steps.ffmpeg.outputs.url_arm64 }}", content
         )
         self.assertIn("FFMPEG_BUILDS_REFRESH=${{ github.run_id }}", content)
         self.assertNotIn("FALLBACK", content)

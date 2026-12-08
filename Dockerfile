@@ -46,8 +46,8 @@ ARG TARGETARCH
 ARG FFMPEG_BUILDS_VERSION=9.0
 ARG FFMPEG_BUILDS_TAG=latest
 ARG FFMPEG_BUILDS_BRANCH=9.0
-ARG FFMPEG_BUILDS_ASSET_AMD64=
-ARG FFMPEG_BUILDS_ASSET_ARM64=
+ARG FFMPEG_BUILDS_URL_AMD64=
+ARG FFMPEG_BUILDS_URL_ARM64=
 ARG FFMPEG_BUILDS_SHA256_AMD64=
 ARG FFMPEG_BUILDS_SHA256_ARM64=
 ARG FFMPEG_BUILDS_REFRESH=local
@@ -62,14 +62,18 @@ RUN apt-get update \
 RUN set -eux; \
     echo "BtbN GPL ffmpeg refresh: ${FFMPEG_BUILDS_REFRESH}"; \
     case "${TARGETARCH}" in \
-      amd64) ARCH=linux64; SHA256="${FFMPEG_BUILDS_SHA256_AMD64}"; ASSET="${FFMPEG_BUILDS_ASSET_AMD64}" ;; \
-      arm64) ARCH=linuxarm64; SHA256="${FFMPEG_BUILDS_SHA256_ARM64}"; ASSET="${FFMPEG_BUILDS_ASSET_ARM64}" ;; \
+      amd64) ARCH=linux64; SHA256="${FFMPEG_BUILDS_SHA256_AMD64}"; URL="${FFMPEG_BUILDS_URL_AMD64}" ;; \
+      arm64) ARCH=linuxarm64; SHA256="${FFMPEG_BUILDS_SHA256_ARM64}"; URL="${FFMPEG_BUILDS_URL_ARM64}" ;; \
       *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    if [ -z "${ASSET}" ]; then ASSET="ffmpeg-n${FFMPEG_BUILDS_VERSION}-latest-${ARCH}-gpl-${FFMPEG_BUILDS_VERSION}.tar.xz"; fi; \
+    if [ -z "${URL}" ]; then \
+      ASSET="ffmpeg-n${FFMPEG_BUILDS_VERSION}-latest-${ARCH}-gpl-${FFMPEG_BUILDS_VERSION}.tar.xz"; \
+      URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BUILDS_TAG}/${ASSET}"; \
+    else \
+      ASSET="${URL##*/}"; \
+    fi; \
     mkdir -p /opt/ffmpeg; \
-    curl -fL --retry 3 --retry-delay 5 -o "/tmp/${ASSET}" \
-      "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_BUILDS_TAG}/${ASSET}"; \
+    curl -fL --retry 3 --retry-delay 5 -o "/tmp/${ASSET}" "${URL}"; \
     if [ -n "${SHA256}" ]; then \
       echo "${SHA256}  /tmp/${ASSET}" | sha256sum -c -; \
     else \

@@ -39,9 +39,11 @@ class FakeResponse:
 
 
 def stable_asset(version, arch, digest="sha256:" + "a" * 64):
+    name = f"ffmpeg-n{version}-latest-{arch}-gpl-{version}.tar.xz"
     return {
-        "name": f"ffmpeg-n{version}-latest-{arch}-gpl-{version}.tar.xz",
+        "name": name,
         "digest": digest,
+        "browser_download_url": f"https://github.com/example/releases/download/v1/{name}",
     }
 
 
@@ -117,6 +119,7 @@ class BtbNResolverBehaviorTest(unittest.TestCase):
                 self.assertEqual(self.module.main(), 0)
             lines = output.read_text(encoding="utf-8").splitlines()
         self.assertIn("version=9.0", lines)
+        self.assertTrue(any(line.startswith("url_amd64=https://") for line in lines))
         self.assertIn("sha256_amd64=" + "d" * 64, lines)
         self.assertIn("sha256_arm64=" + "e" * 64, lines)
 

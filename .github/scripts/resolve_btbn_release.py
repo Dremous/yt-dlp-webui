@@ -50,8 +50,7 @@ def resolve_release(
         ) from exc
 
     tag = payload.get("tag_name") if isinstance(payload, dict) else None
-    if not isinstance(tag, str) or not tag:
-        raise ResolutionError("BtbN latest release 缺少 tag_name，无法拼下载地址")
+    tag = tag if isinstance(tag, str) and tag else "latest"
     assets = payload.get("assets") if isinstance(payload, dict) else None
     if not isinstance(assets, list):
         raise ResolutionError(
@@ -63,7 +62,7 @@ def resolve_release(
         for asset in assets
         if isinstance(asset, dict) and isinstance(asset.get("name"), str)
     }
-    candidates: dict[str, dict[str, str]] = {}
+    candidates: dict[str, dict[str, dict[str, str]]] = {}
     branches: dict[str, str] = {}
     for asset in assets:
         if not isinstance(asset, dict):
@@ -75,7 +74,11 @@ def resolve_release(
         if not match:
             continue
         arch = "amd64" if match.group("arch") == "64" else "arm64"
-        candidates.setdefault(match.group("version"), {})[arch] = name
+        url = asset.get("browser_download_url")
+        candidates.setdefault(match.group("version"), {})[arch] = {
+            "name": name,
+            "url": url if isinstance(url, str) else "",
+        }
         branches[match.group("version")] = match.group("branch")
     if not candidates:
         raise ResolutionError(
@@ -90,7 +93,13 @@ def resolve_release(
             raise ResolutionError(
                 f"BtbN 缺少资产 {label}（n{version}）；拒绝发布不完整的多架构镜像"
             )
-        name = asset_names[arch]
+        info = asset_names[arch]
+        name = info["name"]
+        url = info["url"]
+        if not url.startswith("https://"):
+            raise ResolutionError(
+                f"BtbN 资产缺少 browser_download_url，无法安全下载（{name}）"
+            )
         asset = by_name.get(name)
         if not asset:
             raise ResolutionError(
@@ -112,8 +121,10 @@ def resolve_release(
         "version": version,
         "tag": tag,
         "branch": branches[version],
-        "asset_amd64": asset_names["amd64"],
-        "asset_arm64": asset_names["arm64"],
+        "asset_amd64": asset_names["amd64"]["name"],
+        "asset_arm64": asset_names["arm64"]["name"],
+        "url_amd64": asset_names["amd64"]["url"],
+        "url_arm64": asset_names["arm64"]["url"],
         "sha256_amd64": digests["amd64"],
         "sha256_arm64": digests["arm64"],
     }
@@ -137,6 +148,8 @@ def main() -> int:
         handle.write(f"branch={result['branch']}\n")
         handle.write(f"asset_amd64={result['asset_amd64']}\n")
         handle.write(f"asset_arm64={result['asset_arm64']}\n")
+        handle.write(f"url_amd64={result['url_amd64']}\n")
+        handle.write(f"url_arm64={result['url_arm64']}\n")
         handle.write(f"sha256_amd64={result['sha256_amd64']}\n")
         handle.write(f"sha256_arm64={result['sha256_arm64']}\n")
     print(f"Resolved BtbN FFmpeg GPL stable branch: n{result['version']}")

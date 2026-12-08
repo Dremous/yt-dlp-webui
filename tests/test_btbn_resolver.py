@@ -16,10 +16,12 @@ _SPEC.loader.exec_module(resolve_btbn)
 _SHA = "a" * 64
 
 
-def _asset(name, digest=True):
+def _asset(name, digest=True, url=True):
     item = {"name": name}
     if digest:
         item["digest"] = f"sha256:{_SHA}"
+    if url:
+        item["browser_download_url"] = f"https://github.com/example/releases/download/v1/{name}"
     return item
 
 
@@ -54,6 +56,7 @@ class BtbnResolverTest(unittest.TestCase):
         self.assertEqual(
             result["asset_amd64"], "ffmpeg-n9.1-12-g79619c55e3-linux64-gpl-9.1.tar.xz"
         )
+        self.assertTrue(result["url_amd64"].endswith(result["asset_amd64"]))
 
     def test_resolves_legacy_latest_naming(self):
         result = self._resolve([
@@ -80,6 +83,13 @@ class BtbnResolverTest(unittest.TestCase):
             self._resolve([
                 _asset("ffmpeg-master-latest-linux64-gpl.tar.xz"),
                 _asset("ffmpeg-master-latest-linuxarm64-gpl.tar.xz"),
+            ])
+
+    def test_missing_download_url_is_rejected(self):
+        with self.assertRaises(resolve_btbn.ResolutionError):
+            self._resolve([
+                _asset("ffmpeg-n9.1-12-gabc1234-linux64-gpl-9.1.tar.xz", url=False),
+                _asset("ffmpeg-n9.1-12-gabc1234-linuxarm64-gpl-9.1.tar.xz"),
             ])
 
     def test_missing_digest_is_rejected(self):

@@ -120,8 +120,8 @@ jobs:
             FFMPEG_BUILDS_VERSION=${{ steps.ffmpeg.outputs.version }}
             FFMPEG_BUILDS_TAG=${{ steps.ffmpeg.outputs.tag }}
             FFMPEG_BUILDS_BRANCH=${{ steps.ffmpeg.outputs.branch }}
-            FFMPEG_BUILDS_ASSET_AMD64=${{ steps.ffmpeg.outputs.asset_amd64 }}
-            FFMPEG_BUILDS_ASSET_ARM64=${{ steps.ffmpeg.outputs.asset_arm64 }}
+            FFMPEG_BUILDS_URL_AMD64=${{ steps.ffmpeg.outputs.url_amd64 }}
+            FFMPEG_BUILDS_URL_ARM64=${{ steps.ffmpeg.outputs.url_arm64 }}
             FFMPEG_BUILDS_SHA256_AMD64=${{ steps.ffmpeg.outputs.sha256_amd64 }}
             FFMPEG_BUILDS_SHA256_ARM64=${{ steps.ffmpeg.outputs.sha256_arm64 }}
             FFMPEG_BUILDS_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
